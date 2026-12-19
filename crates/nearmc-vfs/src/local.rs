@@ -37,8 +37,9 @@ impl Vfs for LocalFs {
     }
 }
 
-/// Owner and group names looked up once per listing.
+/// Owner and group names looked up once per listing (Unix only).
 #[derive(Default)]
+#[cfg_attr(not(unix), allow(dead_code, reason = "no owners outside Unix"))]
 struct Names {
     users: HashMap<u32, Option<Arc<str>>>,
     groups: HashMap<u32, Option<Arc<str>>>,

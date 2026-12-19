@@ -1,0 +1,131 @@
+# Pushing a tag vX.Y.Z builds nearmc for Linux, Windows and macOS and
+# publishes a GitHub release with the binaries and notes from CHANGELOG.md.
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existující tag k (znovu)sestavení, např. v0.2.0"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ inputs.tag || github.ref_name }}
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  prepare:
+    name: Koncept vydání
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+      - name: Tag odpovídá verzi v Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::Tag $TAG neodpovídá verzi $version v Cargo.toml"
+            exit 1
+          fi
+      - name: Poznámky z CHANGELOG.md
+        run: |
+          awk -v v="${TAG#v}" '
+            /^## \[/ { p = index($0, "[" v "]") > 0; next }
+            /^\[[^]]*\]: / { p = 0 }
+            p' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "nearmc $TAG" > notes.md
+          cat notes.md
+      - name: Založit koncept (nebo aktualizovat existující)
+        run: |
+          pre=""
+          case "$TAG" in *-*) pre="--prerelease" ;; esac
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" --draft --notes-file notes.md $pre
+          else
+            gh release create "$TAG" --draft --verify-tag --title "nearmc $TAG" --notes-file notes.md $pre
+          fi
+
+  build:
+    name: Sestavení ${{ matrix.target }}
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            rust: x86_64-unknown-linux-musl
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            rust: x86_64-pc-windows-msvc
+          # One job for both Macs: a universal binary made with lipo.
+          - target: universal-apple-darwin
+            os: macos-latest
+            rust: aarch64-apple-darwin x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          for t in ${{ matrix.rust }}; do rustup target add "$t"; done
+      - name: musl-tools
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Sestavení
+        run: |
+          if [ "${{ matrix.target }}" = universal-apple-darwin ]; then
+            for t in ${{ matrix.rust }}; do cargo build --release --locked -p nearmc-tui --target "$t"; done
+            mkdir -p target/universal-apple-darwin/release
+            lipo -create -output target/universal-apple-darwin/release/nearmc \
+              target/aarch64-apple-darwin/release/nearmc target/x86_64-apple-darwin/release/nearmc
+          else
+            cargo build --release --locked -p nearmc-tui --target ${{ matrix.target }}
+          fi
+      - name: Balíček
+        run: |
+          name="nearmc-$TAG-${{ matrix.target }}"
+          mkdir "$name"
+          cp README.md CHANGELOG.md "$name/"
+          if [ "${{ runner.os }}" = Windows ]; then
+            cp "target/${{ matrix.target }}/release/nearmc.exe" "$name/"
+            7z a "$name.zip" "$name" > /dev/null
+            echo "ASSET=$name.zip" >> "$GITHUB_ENV"
+          else
+            cp "target/${{ matrix.target }}/release/nearmc" "$name/"
+            tar czf "$name.tar.gz" "$name"
+            echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
+          fi
+      - name: Nahrát do vydání
+        run: gh release upload "$TAG" "$ASSET" --clobber
+
+  publish:
+    name: Zveřejnit
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Kontrolní součty a zveřejnění
+        run: |
+          mkdir dist && cd dist
+          gh release download "$TAG" --pattern 'nearmc-*'
+          sha256sum nearmc-* > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "$TAG" SHA256SUMS --clobber
+          case "$TAG" in
+            *-*) gh release edit "$TAG" --draft=false ;;
+            *) gh release edit "$TAG" --draft=false --latest ;;
+          esac

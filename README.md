@@ -1,0 +1,199 @@
+# nearmc
+
+Dvoupanelový správce souborů pro terminál, napsaný v Rustu. Vypadá jako
+Midnight Commander nebo FAR Manager a ovládá se spíš jako FAR: rychlé hledání
+**`Alt+písmeno`**, `Ctrl+1…0` pro režimy zobrazení, `Ins` pro výběr a funkční
+klávesy jako ve FARu. Z Midnight Commanderu si bere rychlý pohyb šipkami ve
+stylu lynx: `→` vstoupí do adresáře, `←` vrátí o úroveň výš.
+
+![nearmc: dva panely, moderní styl, tmavá paleta, jednoduché ikony](docs/img/hero.png)
+
+> **Stav: raná vývojová verze.** Hlavní cílovou platformou je teď terminál na
+> Linuxu (vyvíjí se ve WSL s Windows Terminalem). Binárky pro Windows a macOS
+> se sestavují, ale zatím nejsou vyzkoušené. Grafický frontend s vykreslováním
+> přes GPU přijde později. Podrobný plán je v [PLAN.md](PLAN.md).
+
+## Co už umí
+
+**Panely a pohyb**
+- Dva panely: `Tab` přepíná, `Ctrl+U` je prohodí, `Ctrl+R` obnoví.
+- Pohyb šipkami jako v lynxu. Při návratu do nadřazeného adresáře zůstane
+  kurzor na adresáři, ze kterého jste přišli.
+- **Rychlé hledání `Alt+písmeno`**: znak, se kterým by nic nesedělo, se
+  nepřijme; `↑`/`↓` skáčou mezi shodami.
+- **10 režimů zobrazení `Ctrl+1…0`**: stručný, střední, plný, široký, podrobný,
+  přípony, dlouhé názvy, vlastníci, odkazy a alternativní. Sloupce se nastavují
+  stejnými kódy jako ve FARu (`N,S,DM,A,O,G`…). V úzkém panelu ubývají zprava.
+- Řazení `Ctrl+F3…F7` podle názvu, přípony, času nebo velikosti. Čísla v názvech
+  se řadí přirozeně (`foto2` před `foto10`) a adresáře jsou vždy nahoře.
+- **Filtr panelu** s maskami, za `|` následují vyloučení: `*.rs,*.toml|build.rs`.
+- Skryté soubory se přepínají `Ctrl+H`.
+- **Panely se samy obnoví**, když se adresář na disku změní. Funguje to
+  i na discích Windows ve WSL (`/mnt/c`), na síťových discích a ve FUSE,
+  kde se změny zjišťují pravidelnou kontrolou. Když adresář zmizí, panel
+  přejde do nejbližšího existujícího nadřazeného.
+- `Alt+F1`/`Alt+F2`: domovský adresář, kořen, disky (ve WSL `C:`, `D:`…)
+  a **oblíbené adresáře**. `Ins` přidá, `Del` odebere, `1–9` skočí.
+- `Alt+F12` historie adresářů a ovládání myší.
+
+**Výběr a operace se soubory**
+- Výběr: `Ins`, `Shift+šipky`, `+` a `-` podle masky, `*` obrátí výběr.
+  Ve spodním rámečku je součet vybraného.
+- **`F5` kopírovat, `F6` přesunout** na pozadí s ukazatelem průběhu
+  a možností přerušit. Nic se nepřepisuje. Při přesunu se zdroj smaže až po
+  bezchybném dokončení kopie.
+- `Shift+F6` přejmenovat, `F7` nový adresář (umí i `a/b/c`),
+  `F8` přesunout do koše, `Shift+Del` smazat trvale.
+- `F3` a `F4` otevřou soubor v `$PAGER` a `$EDITOR`. `Enter` otevře soubor
+  výchozí aplikací, ve WSL aplikací z Windows.
+
+**Příkazová řádka**
+- Příkazy jdou do `$SHELL`, `cd` mění adresář panelu. `Ctrl+O` ukáže výstup.
+- Historie: `Ctrl+E`/`Ctrl+X`, seznam přes `Alt+F8`.
+- `Ctrl+Enter` (nebo `Ctrl+J`) vloží název pod kurzorem, `Ctrl+F` celou cestu.
+
+**Vzhled**
+- 5 stylů čar: moderní, minimalistický, tučný, okrajový a FAR klasik.
+  Ke každému 3 palety: tmavá, FAR modrá a světlá. Vše se přepíná v `F9`.
+- Barvy souborů podle masek, nastavitelné v configu.
+- Ikony ve dvou sadách. *Jednoduché* jsou běžné znaky, které umí každé písmo.
+  *Nerd Font* potřebují písmo Nerd Font v terminálu.
+
+## Snímky obrazovky
+
+| | |
+|---|---|
+| ![Styl FAR klasik s modrou paletou](docs/img/far.png) | ![Světlá paleta, filtr a sloupce s příponou a vlastníkem](docs/img/light.png) |
+| FAR klasik: dvojité čáry, modrá paleta, střední režim se dvěma sloupci | Světlá paleta, tučné čáry, filtr `[*.md,*.toml…]`, režimy přípony a vlastníci |
+| ![Rychlé hledání Alt+písmeno](docs/img/quick-search.png) | ![Dialog kopírování](docs/img/copy.png) |
+| Rychlé hledání `Alt+písmeno`, minimalistický styl bez rámečků | Kopírování tří vybraných souborů do druhého panelu, okrajový styl |
+| ![Menu umístění s oblíbenými adresáři](docs/img/locations.png) | |
+| `Alt+F1`: disky a oblíbené adresáře s klávesami 1–9 | |
+
+## Instalace
+
+### Hotová binárka
+
+Na stránce [Releases](https://github.com/clusk/nearmc/releases) jsou archivy
+pro každou verzi:
+
+| Soubor | Pro |
+|---|---|
+| `nearmc-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz` | Linux x86_64, staticky slinkovaný: běží na každé distribuci i ve WSL |
+| `nearmc-vX.Y.Z-x86_64-pc-windows-msvc.zip` | Windows x86_64 (zatím nevyzkoušené) |
+| `nearmc-vX.Y.Z-universal-apple-darwin.tar.gz` | macOS, Apple Silicon i Intel (zatím nevyzkoušené) |
+| `SHA256SUMS` | kontrolní součty |
+
+```sh
+tar xzf nearmc-v*-x86_64-unknown-linux-musl.tar.gz
+install -m 755 nearmc-v*-x86_64-unknown-linux-musl/nearmc ~/.local/bin/
+```
+
+### Ze zdrojových kódů
+
+Potřebujete Rust 1.100 nebo novější (`rustup update`).
+
+```sh
+cargo build --release              # binárka v target/release/nearmc
+cargo install --path crates/nearmc-tui   # nebo rovnou do ~/.cargo/bin
+```
+
+## Spuštění
+
+```sh
+nearmc [levý adresář] [pravý adresář]
+nearmc --keys    # ukáže, jaké klávesy terminál posílá
+nearmc --version
+```
+
+Úplný přehled kláves je v nápovědě pod `F1`.
+
+### Poznámky k Windows Terminalu
+
+- Bez rozšířeného protokolu klávesnice nejdou některé zkratky odlišit od
+  obyčejných kláves: `Ctrl+1`, `Ctrl+3`, `Ctrl+8`, `Ctrl+9` a `Ctrl+0` posílají
+  číslice nebo Esc a `Ctrl+I` je totéž co `Tab`. Režimy zobrazení i filtr jsou
+  proto dostupné také v menu `F9` (v menu režimů stačí stisknout číslici).
+- `Alt+Enter` si bere Windows Terminal pro celou obrazovku.
+- Ikony Nerd Font potřebují písmo Nerd Font **nainstalované ve Windows**
+  a nastavené v profilu Windows Terminalu (třeba *CaskaydiaMono Nerd Font Mono*).
+  Instalace písma do WSL nepomůže. Jednoduché ikony fungují bez instalace.
+
+## Nastavení
+
+Nastavení se ukládá do `~/.config/nearmc/config.toml`. Je v něm vše, co jde
+změnit v `F9`, a navíc:
+
+```toml
+icons = "simple"                      # off | simple | nerd
+favorites = ["/home/uzivatel/projekty", "/mnt/c/Users"]
+
+[[views]]                             # 10 režimů, pořadí = Ctrl+1 … Ctrl+0
+name = "Plný"
+columns = "N,S,D,T"                   # N název, S velikost, D datum, T čas,
+widths = "0,8,8,5"                    # DM/DC/DA změněno/vytvořeno/přístup,
+                                      # A práva, O vlastník, G skupina,
+                                      # LN počet odkazů, X přípona; 0 = pružný
+
+[[highlight]]                         # první vyhovující pravidlo vyhrává
+masks = "*.rs,*.toml"
+color = "#f0a050"                     # nebo role palety: archive, media, doc, code…
+```
+
+## Plán vývoje
+
+- [x] **Fáze 1:** kostra, dva panely, rychlé hledání, základní operace (v0.1.0)
+- [x] **Fáze 2:** plnohodnotné panely: režimy zobrazení, filtr, sledování změn,
+      oblíbené, zvýrazňování, ikony (v0.2.0)
+- [ ] **Fáze 3:** příkazová řádka a vestavěný terminál: trvalý shell za
+      `Ctrl+O`, synchronizace adresáře mezi shellem a panelem, interaktivní
+      programy uvnitř, chytrá historie, asociace souborů *(právě probíhá)*
+- [ ] **Fáze 4:** souborové operace naplno: dialogy konfliktů a chyb
+      („pro všechny“), zachování vlastníka, časů a xattr, řídké soubory,
+      rychlá kopie (reflink), pauza a odhad času
+- [ ] **Fáze 5:** interní prohlížeč (text, hex, kódování, velké soubory),
+      rychlý náhled, info panel, strom
+- [ ] **Fáze 6:** hledání souborů `Alt+F7`, porovnání adresářů, uživatelské menu
+- [ ] **Fáze 7:** SFTP a archivy jako adresáře
+- [ ] **Fáze 8:** nastavení v `F9`, další palety, čeština i angličtina
+- [ ] **Fáze 9:** grafický frontend s GPU (okno na Linuxu, Windows a macOS)
+- [ ] **Fáze 10:** interní editor, pluginy v Rustu (později i ve WASM)
+- [ ] **Fáze 11:** balíčky: deb, rpm, AUR, Flatpak, winget, Homebrew
+
+## Verze a vydávání
+
+Verze se řídí [sémantickým verzováním](https://semver.org/lang/cs/) a tagy
+`vX.Y.Z`. Do verze 1.0 platí: každá dokončená fáze zvedne minor verzi
+(`0.3.0`), opravy chyb patch verzi (`0.3.1`). Změny jsou v [CHANGELOG.md](CHANGELOG.md).
+
+Vydání nové verze:
+
+1. Zvednout `version` v `Cargo.toml` a doplnit sekci do `CHANGELOG.md`.
+2. Commitnout, pak `git tag -a vX.Y.Z -m "nearmc vX.Y.Z"` a `git push --follow-tags`.
+3. GitHub Actions ([release.yml](.github/workflows/release.yml)) sestaví
+   binárky pro Linux, Windows a macOS a zveřejní release s poznámkami
+   z CHANGELOGu. Když tag neodpovídá verzi v `Cargo.toml`, vydání se nezaloží.
+
+## Vývoj
+
+```sh
+cargo test --workspace
+cargo clippy --workspace --all-targets
+cargo fmt --all
+```
+
+| Crate | Obsah |
+|---|---|
+| `nearmc-core` | model panelu, řazení, masky, režimy zobrazení; bez I/O |
+| `nearmc-vfs` | souborové systémy, operace se soubory, sledování změn |
+| `nearmc-ui` | vykreslování do bufferu, témata, dialogy |
+| `nearmc-app` | logika aplikace, nezávislá na frontendu |
+| `nearmc-tui` | terminálový frontend (crossterm) |
+
+Kód nepoužívá `unsafe` a clippy běží v přísném režimu (`unwrap` i `expect`
+jsou mimo testy zakázané). Inspirace pochází z FAR Manageru 3 a Midnight
+Commanderu, z jejich kódu se nic nepřebírá.
+
+## Licence
+
+MIT nebo Apache-2.0, podle vaší volby.

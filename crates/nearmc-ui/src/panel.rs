@@ -407,7 +407,10 @@ impl Look {
                 Some("png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" | "heic" | "avif") => Self::Image,
                 Some("mp3" | "flac" | "wav" | "ogg" | "opus" | "m4a") => Self::Audio,
                 Some("mp4" | "mkv" | "avi" | "mov" | "webm") => Self::Video,
-                Some("txt" | "doc" | "docx" | "odt" | "rtf" | "csv" | "log") => Self::Text,
+                Some(
+                    "txt" | "doc" | "docx" | "odt" | "ods" | "odp" | "xls" | "xlsx" | "ppt" | "pptx" | "rtf" | "csv"
+                    | "log" | "epub",
+                ) => Self::Text,
                 Some(
                     "c" | "h" | "cpp" | "hpp" | "ts" | "tsx" | "jsx" | "go" | "java" | "kt" | "php" | "rb" | "lua"
                     | "sh" | "html" | "css" | "json" | "toml" | "yaml" | "yml" | "xml" | "sql",
