@@ -22,7 +22,7 @@ Dvoupanelový správce souborů ve stylu **FAR Manageru 3** (s prvky Midnight Co
   - far2l se nepoužívá;
   - z MC jen koncept lynx-like pohybu.
 - **nearmc je samostatný projekt.** S uwterm nemá nic společného a nesdílí s ním žádný crate ani závislost. Z uwterm (MIT/Apache, náš projekt) se jen inspirujeme a kopírujeme z něj, co se hodí (renderer, terminál, SSH/SFTP). Zkopírovaný kód pak žije a vyvíjí se jen v nearmc.
-- **Licence:** MIT OR Apache-2.0.
+- **Licence:** 0BSD (co nejvolnější: použití k čemukoli bez povinnosti uvádět autora).
 
 ---
 

@@ -28,6 +28,9 @@ Fáze 3: příkazová řádka a shell.
   příkazy neslepí.
 - Jiné shelly než bash a zsh a Windows dál spouštějí každý příkaz zvlášť
   přes `$SHELL -c`.
+- Licence je nově [0BSD](LICENSE) místo „MIT nebo Apache-2.0“: kód jde
+  použít k čemukoli bez povinnosti uvádět autora. Soubor `LICENSE` je
+  i v archivech vydání.
 
 ## [0.2.0] – 2026-12-19
 

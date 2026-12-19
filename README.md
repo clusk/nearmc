@@ -223,4 +223,5 @@ Commanderu, z jejich kódu se nic nepřebírá.
 
 ## Licence
 
-MIT nebo Apache-2.0, podle vaší volby.
+[0BSD](LICENSE) (Zero-Clause BSD): kód můžete používat, upravovat a šířit
+k jakémukoli účelu, i komerčně, bez povinnosti uvádět autora nebo licenci.
