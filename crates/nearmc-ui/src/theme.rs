@@ -1,5 +1,9 @@
-//! Themes = line style (which characters draw frames) + palette (colors).
+//! Themes = line style (which characters draw frames) + palette (colors)
+//! + highlighting rules (colors of files by mask) + icons.
 
+use std::sync::Arc;
+
+use nearmc_core::MaskSet;
 use ratatui_core::style::{Color, Modifier, Style};
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +34,63 @@ impl LineStyle {
             Self::Bold => "Tučný",
             Self::Edge => "Okrajový (tenký rámeček na hraně)",
             Self::FarClassic => "FAR klasik (dvojité čáry)",
+        }
+    }
+}
+
+/// Icons in front of file names.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IconSet {
+    #[default]
+    Off,
+    /// Plain Unicode symbols that ordinary monospace fonts have
+    /// (Cascadia Mono, Consolas, DejaVu Sans Mono, Menlo).
+    Simple,
+    /// Nerd Font glyphs: private-use code points, other fonts show
+    /// something else in their place.
+    Nerd,
+}
+
+impl IconSet {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Simple, Self::Nerd];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Bez ikon",
+            Self::Simple => "Jednoduché",
+            Self::Nerd => "Nerd Font",
+        }
+    }
+
+    #[must_use]
+    pub const fn hint(self) -> &'static str {
+        match self {
+            Self::Off => "",
+            Self::Simple => "běžné znaky, fungují s každým písmem",
+            Self::Nerd => "potřebuje písmo Nerd Font v terminálu",
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for IconSet {
+    /// Also `true`/`false`: the first version had Nerd Font icons on or off.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Flag(bool),
+            Name(String),
+        }
+        match Raw::deserialize(deserializer)? {
+            Raw::Flag(on) => Ok(if on { Self::Nerd } else { Self::Off }),
+            Raw::Name(name) => match name.as_str() {
+                "off" => Ok(Self::Off),
+                "simple" => Ok(Self::Simple),
+                "nerd" => Ok(Self::Nerd),
+                other => Err(serde::de::Error::unknown_variant(other, &["off", "simple", "nerd"])),
+            },
         }
     }
 }
@@ -202,6 +263,9 @@ pub struct Palette {
     pub hidden: Color,
     pub archive: Color,
     pub media: Color,
+    pub doc: Color,
+    pub code: Color,
+    pub temp: Color,
     pub cursor_fg: Color,
     pub cursor_bg: Color,
     /// Entries under the cursor keep their type color (modern) instead of
@@ -259,6 +323,9 @@ impl Palette {
                 hidden: rgb(0x005d_6478),
                 archive: rgb(0x00e0_af68),
                 media: rgb(0x00bb_9af7),
+                doc: rgb(0x0073_daca),
+                code: rgb(0x00a9_b8ff),
+                temp: rgb(0x006b_7089),
                 cursor_fg: rgb(0x00ff_ffff),
                 cursor_bg: rgb(0x002b_3350),
                 cursor_keeps_color: true,
@@ -303,6 +370,9 @@ impl Palette {
                 hidden: rgb(0x0000_aaaa),
                 archive: rgb(0x00ff_55ff),
                 media: rgb(0x00ff_ff55),
+                doc: rgb(0x00ff_ffaa),
+                code: rgb(0x00aa_aaff),
+                temp: rgb(0x0000_8888),
                 cursor_fg: rgb(0x0000_0000),
                 cursor_bg: rgb(0x0000_aaaa),
                 cursor_keeps_color: false,
@@ -347,6 +417,9 @@ impl Palette {
                 hidden: rgb(0x009a_a0ab),
                 archive: rgb(0x00b5_651d),
                 media: rgb(0x008e_44ad),
+                doc: rgb(0x0000_7a6c),
+                code: rgb(0x0039_49ab),
+                temp: rgb(0x00b0_b4be),
                 cursor_fg: rgb(0x0015_1820),
                 cursor_bg: rgb(0x00d6_e3fb),
                 cursor_keeps_color: true,
@@ -378,12 +451,116 @@ impl Palette {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+/// A highlighting rule as written in the configuration: masks and a color,
+/// either a palette role (`archive`, `media`, `doc`, `code`, `temp`, `exec`,
+/// `link`, `hidden`, `dir`, `broken`, `selected`, `fg`) or `#rrggbb`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Highlight {
+    pub masks: String,
+    pub color: String,
+}
+
+impl Highlight {
+    /// The default groups: temporary files, archives, media, documents, code.
+    #[must_use]
+    pub fn defaults() -> Vec<Self> {
+        [
+            ("*~,*.bak,*.tmp,*.temp,*.swp,*.old,*.orig,*.log,*.part,*.crdownload", "temp"),
+            ("*.zip,*.tar,*.gz,*.tgz,*.xz,*.txz,*.zst,*.bz2,*.7z,*.rar,*.deb,*.rpm,*.jar,*.apk,*.iso,*.cab", "archive"),
+            (
+                "*.png,*.jpg,*.jpeg,*.gif,*.webp,*.svg,*.bmp,*.ico,*.tif,*.tiff,*.heic,*.avif,\
+                 *.mp3,*.flac,*.wav,*.ogg,*.opus,*.m4a,*.mp4,*.mkv,*.avi,*.mov,*.webm",
+                "media",
+            ),
+            ("*.pdf,*.doc,*.docx,*.odt,*.xls,*.xlsx,*.ods,*.ppt,*.pptx,*.odp,*.md,*.txt,*.rtf,*.epub,*.csv", "doc"),
+            (
+                "*.rs,*.c,*.h,*.cc,*.cpp,*.hpp,*.py,*.js,*.mjs,*.ts,*.tsx,*.jsx,*.go,*.java,*.kt,*.php,*.rb,*.lua,\
+                 *.zig,*.cs,*.sh,*.bash,*.html,*.css,*.scss,*.vue,*.svelte,*.json,*.toml,*.yaml,*.yml,*.xml,*.sql",
+                "code",
+            ),
+        ]
+        .into_iter()
+        .map(|(masks, color)| Self { masks: masks.split_whitespace().collect(), color: color.to_string() })
+        .collect()
+    }
+}
+
+/// Where a highlight takes its color from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ColorRef {
+    Archive,
+    Media,
+    Doc,
+    Code,
+    Temp,
+    Exec,
+    Link,
+    Hidden,
+    Dir,
+    Broken,
+    Selected,
+    Fg,
+    Rgb(Color),
+}
+
+impl ColorRef {
+    fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        if let Some(hex) = text.strip_prefix('#') {
+            let value = u32::from_str_radix(hex, 16).ok().filter(|_| hex.len() == 6)?;
+            return Some(Self::Rgb(rgb(value)));
+        }
+        Some(match text.to_ascii_lowercase().as_str() {
+            "archive" => Self::Archive,
+            "media" => Self::Media,
+            "doc" => Self::Doc,
+            "code" => Self::Code,
+            "temp" => Self::Temp,
+            "exec" => Self::Exec,
+            "link" => Self::Link,
+            "hidden" => Self::Hidden,
+            "dir" => Self::Dir,
+            "broken" => Self::Broken,
+            "selected" => Self::Selected,
+            "fg" => Self::Fg,
+            _ => return None,
+        })
+    }
+
+    const fn resolve(self, p: &Palette) -> Color {
+        match self {
+            Self::Archive => p.archive,
+            Self::Media => p.media,
+            Self::Doc => p.doc,
+            Self::Code => p.code,
+            Self::Temp => p.temp,
+            Self::Exec => p.exec,
+            Self::Link => p.link,
+            Self::Hidden => p.hidden,
+            Self::Dir => p.dir,
+            Self::Broken => p.broken,
+            Self::Selected => p.selected,
+            Self::Fg => p.panel_fg,
+            Self::Rgb(color) => color,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct HighlightRule {
+    masks: MaskSet,
+    color: ColorRef,
+}
+
+#[derive(Clone, Debug)]
 pub struct Theme {
     pub style: LineStyle,
     pub palette: PaletteKind,
     pub lines: Lines,
     pub colors: Palette,
+    /// Icons in front of names.
+    pub icons: IconSet,
+    highlights: Arc<[HighlightRule]>,
 }
 
 impl Default for Theme {
@@ -394,8 +571,45 @@ impl Default for Theme {
 
 impl Theme {
     #[must_use]
-    pub const fn new(style: LineStyle, palette: PaletteKind) -> Self {
-        Self { style, palette, lines: Lines::of(style), colors: Palette::of(palette) }
+    pub fn new(style: LineStyle, palette: PaletteKind) -> Self {
+        Self {
+            style,
+            palette,
+            lines: Lines::of(style),
+            colors: Palette::of(palette),
+            icons: IconSet::Off,
+            highlights: Arc::from([]),
+        }
+        .with_highlights(&Highlight::defaults())
+    }
+
+    /// Replaces the highlighting rules (rules with an unknown color are skipped).
+    #[must_use]
+    pub fn with_highlights(mut self, rules: &[Highlight]) -> Self {
+        let rules: Vec<HighlightRule> = rules
+            .iter()
+            .filter_map(|r| {
+                ColorRef::parse(&r.color).map(|color| HighlightRule { masks: MaskSet::new(&r.masks), color })
+            })
+            .collect();
+        self.highlights = Arc::from(rules);
+        self
+    }
+
+    pub fn set_style(&mut self, style: LineStyle) {
+        self.style = style;
+        self.lines = Lines::of(style);
+    }
+
+    pub fn set_palette(&mut self, palette: PaletteKind) {
+        self.palette = palette;
+        self.colors = Palette::of(palette);
+    }
+
+    /// Color of the first highlighting rule matching `name`.
+    #[must_use]
+    pub fn highlight(&self, name: &str) -> Option<Color> {
+        self.highlights.iter().find(|r| r.masks.matches(name)).map(|r| r.color.resolve(&self.colors))
     }
 
     #[must_use]
@@ -406,5 +620,25 @@ impl Theme {
     #[must_use]
     pub fn bold(fg: Color, bg: Color) -> Style {
         Style::new().fg(fg).bg(bg).add_modifier(Modifier::BOLD)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn highlighting_rules() {
+        let theme = Theme::default();
+        assert_eq!(theme.highlight("backup.tar.GZ"), Some(theme.colors.archive));
+        assert_eq!(theme.highlight("main.rs"), Some(theme.colors.code));
+        assert_eq!(theme.highlight("build.log"), Some(theme.colors.temp));
+        assert_eq!(theme.highlight("Makefile"), None);
+        let custom = theme.with_highlights(&[
+            Highlight { masks: "*.rs".into(), color: "#ff0000".into() },
+            Highlight { masks: "*".into(), color: "nonsense".into() },
+        ]);
+        assert_eq!(custom.highlight("lib.rs"), Some(Color::Rgb(255, 0, 0)));
+        assert_eq!(custom.highlight("x.txt"), None);
     }
 }

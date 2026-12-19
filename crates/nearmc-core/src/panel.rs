@@ -5,44 +5,10 @@ use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-
 use crate::entry::Entry;
-use crate::glob;
+use crate::glob::{self, MaskSet};
 use crate::sort::{self, SortKey, SortMode};
-
-/// FAR view modes: Ctrl+1 (brief, 3 columns of names), Ctrl+2 (medium,
-/// 2 columns) and Ctrl+3 (full: name, size, date, time).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ViewMode {
-    Brief,
-    Medium,
-    #[default]
-    Full,
-}
-
-impl ViewMode {
-    #[must_use]
-    pub const fn columns(self) -> usize {
-        match self {
-            Self::Brief => 3,
-            Self::Medium => 2,
-            Self::Full => 1,
-        }
-    }
-
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Brief => "Stručný (3 sloupce)",
-            Self::Medium => "Střední (2 sloupce)",
-            Self::Full => "Plný (název, velikost, datum)",
-        }
-    }
-
-    pub const ALL: [Self; 3] = [Self::Brief, Self::Medium, Self::Full];
-}
+use crate::view::DEFAULT_VIEW;
 
 /// Totals for the panel footer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -66,7 +32,13 @@ pub struct Panel {
     pub selection: HashSet<OsString>,
     pub sort: SortMode,
     pub show_hidden: bool,
-    pub view: ViewMode,
+    /// Index of the view mode (0 = Ctrl+1 … 9 = Ctrl+0).
+    pub view: usize,
+    /// Stripes of the view mode (several columns of entries side by side).
+    pub stripes: usize,
+    /// FAR panel filter (mask list); empty = everything.
+    filter: String,
+    filter_set: MaskSet,
     /// Visited directories, oldest first.
     pub history: Vec<PathBuf>,
     /// A listing is being read in the background.
@@ -87,7 +59,10 @@ impl Panel {
             selection: HashSet::new(),
             sort: SortMode::default(),
             show_hidden: true,
-            view: ViewMode::default(),
+            view: DEFAULT_VIEW,
+            stripes: 1,
+            filter: String::new(),
+            filter_set: MaskSet::default(),
             history: Vec::new(),
             loading: false,
             page_rows: 20,
@@ -143,12 +118,24 @@ impl Panel {
     fn rebuild(&mut self, focus: Option<&OsStr>) {
         let keep = focus.map(OsStr::to_os_string).or_else(|| self.current().map(|e| e.name.clone()));
         let old_cursor = self.cursor;
-        let mut entries: Vec<Entry> = self.raw.iter().filter(|e| self.show_hidden || !e.is_hidden()).cloned().collect();
+        let mut entries: Vec<Entry> = self
+            .raw
+            .iter()
+            .filter(|e| self.show_hidden || !e.is_hidden())
+            // Directories stay visible so one can still navigate.
+            .filter(|e| e.is_dir_like() || self.filter_set.matches(&e.display))
+            .cloned()
+            .collect();
         if self.path.parent().is_some() {
             entries.push(Entry::parent());
         }
         sort::sort_entries(&mut entries, self.sort);
         self.entries = entries;
+        // What is not shown cannot stay selected (operations would miss it).
+        if !self.selection.is_empty() {
+            let visible: HashSet<&OsString> = self.entries.iter().map(|e| &e.name).collect();
+            self.selection.retain(|n| visible.contains(n));
+        }
         self.cursor = keep
             .and_then(|name| self.entries.iter().position(|e| e.name == name))
             .unwrap_or_else(|| old_cursor.min(self.entries.len().saturating_sub(1)));
@@ -168,16 +155,29 @@ impl Panel {
     pub fn set_show_hidden(&mut self, show: bool) {
         if self.show_hidden != show {
             self.show_hidden = show;
-            if !show {
-                self.selection.retain(|n| !n.to_string_lossy().starts_with('.'));
-            }
             self.rebuild(None);
         }
     }
 
-    pub fn set_view(&mut self, view: ViewMode) {
+    pub fn set_view(&mut self, view: usize, stripes: usize) {
         self.view = view;
+        self.stripes = stripes.max(1);
         self.clamp();
+    }
+
+    #[must_use]
+    pub fn filter(&self) -> &str {
+        &self.filter
+    }
+
+    /// Sets the panel filter (FAR mask list, `|` starts exclusions).
+    pub fn set_filter(&mut self, masks: &str) {
+        let masks = masks.trim();
+        if masks != self.filter {
+            masks.clone_into(&mut self.filter);
+            self.filter_set = MaskSet::new(masks);
+            self.rebuild(None);
+        }
     }
 
     fn clamp(&mut self) {
@@ -189,7 +189,7 @@ impl Panel {
     /// Items that fit on screen at once.
     #[must_use]
     pub fn capacity(&self) -> usize {
-        (self.page_rows * self.view.columns()).max(1)
+        (self.page_rows * self.stripes).max(1)
     }
 
     /// Scrolls so the cursor is visible.
@@ -414,6 +414,20 @@ mod tests {
     }
 
     #[test]
+    fn filter_hides_files_but_not_directories() {
+        let mut panel = panel();
+        panel.select_mask("*", true, false);
+        panel.set_filter("*.rs,*.toml");
+        assert_eq!(names(&panel), ["..", ".git", "src", "build.rs", "Cargo.toml"]);
+        // README.md is filtered out, so it is no longer selected.
+        assert_eq!(panel.selection.len(), 2);
+        panel.set_filter("|*.rs");
+        assert_eq!(names(&panel), ["..", ".git", "src", "Cargo.toml", "README.md"]);
+        panel.set_filter("");
+        assert_eq!(panel.entries().len(), 6);
+    }
+
+    #[test]
     fn selection() {
         let mut panel = panel();
         assert_eq!(panel.select_mask("*.rs,*.toml", true, false), 2);
@@ -434,7 +448,7 @@ mod tests {
         assert_eq!(panel.top, 4);
         panel.set_cursor(0);
         assert_eq!(panel.top, 0);
-        panel.set_view(ViewMode::Medium); // capacity 4
+        panel.set_view(1, 2); // capacity 4
         panel.set_cursor(5);
         assert_eq!(panel.top, 2);
     }

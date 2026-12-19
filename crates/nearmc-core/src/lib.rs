@@ -7,7 +7,10 @@ pub mod format;
 pub mod glob;
 pub mod panel;
 pub mod sort;
+pub mod view;
 
 pub use entry::{Entry, EntryKind};
-pub use panel::{Panel, ViewMode};
+pub use glob::MaskSet;
+pub use panel::Panel;
 pub use sort::{SortKey, SortMode};
+pub use view::{Column, ColumnSpec, ViewSpec};

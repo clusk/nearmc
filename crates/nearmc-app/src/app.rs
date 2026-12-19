@@ -11,11 +11,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use nearmc_core::format::{self, plural};
-use nearmc_core::{Entry, Panel, SortKey, ViewMode};
+use nearmc_core::{Entry, Panel, SortKey, ViewSpec};
 use nearmc_ui::dialog::{self, ConfirmDialog, InputDialog, Menu, MenuItem, ProgressView, TextView};
 use nearmc_ui::panel::{self as panel_ui, Geometry};
-use nearmc_ui::{Buffer, LineStyle, PaletteKind, Rect, TextField, Theme, draw};
-use nearmc_vfs::{LocalFs, Vfs, mounts, ops};
+use nearmc_ui::{Buffer, IconSet, LineStyle, PaletteKind, Rect, TextField, Theme, draw};
+use nearmc_vfs::{DirWatcher, LocalFs, Vfs, mounts, ops};
 
 use crate::config::{Config, PanelConfig};
 use crate::help;
@@ -62,6 +62,11 @@ pub struct Options {
     pub waker: Option<Waker>,
 }
 
+/// Auto-refresh after a change: wait for this much quiet…
+const REFRESH_QUIET: Duration = Duration::from_millis(200);
+/// …but never longer than this (live view during long operations).
+const REFRESH_MAX_DELAY: Duration = Duration::from_millis(1000);
+
 const KEY_LABELS: [&str; 10] =
     ["Pomoc", "", "Zobraz", "Uprav", "Kopír.", "Přesun", "NovSl", "Smazat", "Nastav", "Konec"];
 
@@ -70,6 +75,7 @@ enum InputPurpose {
     Rename(PathBuf),
     Copy { sources: Vec<PathBuf>, move_items: bool, side: usize },
     Select(bool),
+    Filter(usize),
 }
 
 enum ConfirmPurpose {
@@ -84,17 +90,25 @@ enum OptionItem {
     View,
     Sort,
     Hidden,
+    Filter,
+    Icons,
     Help,
     Quit,
 }
 
 enum MenuPurpose {
-    Location(usize, Vec<PathBuf>),
+    /// Item paths, and which items are favorites (index into the list).
+    Location {
+        side: usize,
+        paths: Vec<PathBuf>,
+        favorite: Vec<Option<usize>>,
+    },
     DirHistory(Vec<PathBuf>),
     CommandHistory(Vec<String>),
     Options(Vec<OptionItem>),
     Styles,
     Palettes,
+    Icons,
     Views,
     Sorts,
 }
@@ -108,9 +122,23 @@ enum Layer {
 }
 
 enum Bg {
-    Listing { side: usize, seq: u64, path: PathBuf, focus: Option<OsString>, result: std::io::Result<Vec<Entry>> },
+    Listing {
+        side: usize,
+        seq: u64,
+        path: PathBuf,
+        focus: Option<OsString>,
+        /// An automatic refresh (after a change on disk), not a user request.
+        auto: bool,
+        result: std::io::Result<Vec<Entry>>,
+    },
+    /// Something changed in or of this directory.
+    Changed(PathBuf),
     Progress(ops::Progress),
-    Done { report: ops::Report, title: String, side: usize },
+    Done {
+        report: ops::Report,
+        title: String,
+        side: usize,
+    },
 }
 
 pub struct App {
@@ -137,6 +165,12 @@ pub struct App {
     key_bar_y: u16,
     last_click: Option<(Instant, usize, usize)>,
     config_path: Option<PathBuf>,
+    /// Settings as loaded (views, highlighting, favorites…).
+    config: Config,
+    views: Vec<ViewSpec>,
+    watcher: DirWatcher,
+    /// Pending auto-refresh per panel: first and last change seen.
+    changed: [Option<(Instant, Instant)>; 2],
 }
 
 impl App {
@@ -144,16 +178,32 @@ impl App {
     pub fn new(options: Options) -> Self {
         let config = options.config_path.as_deref().map_or_else(Config::default, Config::load);
         let (tx, rx) = mpsc::channel();
+        let views = config.views.clone();
         let mut panels = [Panel::new(options.left.clone()), Panel::new(options.right.clone())];
-        for (panel, cfg) in panels.iter_mut().zip([config.left, config.right]) {
-            panel.view = cfg.view;
+        for (panel, cfg) in panels.iter_mut().zip([&config.left, &config.right]) {
+            let view = cfg.view.min(views.len().saturating_sub(1));
+            panel.set_view(view, views.get(view).map_or(1, |v| v.stripes));
             panel.sort = cfg.sort;
             panel.show_hidden = cfg.show_hidden;
+            panel.set_filter(&cfg.filter);
         }
+        let mut theme = Theme::new(config.style, config.palette).with_highlights(&config.highlight);
+        theme.icons = config.icons;
+        let watcher = {
+            let tx = tx.clone();
+            let waker = options.waker.clone();
+            DirWatcher::new(
+                2,
+                Arc::new(move |path: &Path| {
+                    let _ = tx.send(Bg::Changed(path.to_path_buf()));
+                    Self::wake(waker.as_ref());
+                }),
+            )
+        };
         let mut app = Self {
             panels,
             active: 0,
-            theme: Theme::new(config.style, config.palette),
+            theme,
             cmdline: TextField::default(),
             history: Vec::new(),
             history_pos: None,
@@ -172,6 +222,10 @@ impl App {
             key_bar_y: 0,
             last_click: None,
             config_path: options.config_path,
+            config,
+            views,
+            watcher,
+            changed: [None, None],
         };
         app.load(0, options.left, None);
         app.load(1, options.right, None);
@@ -184,12 +238,19 @@ impl App {
     /// When the configuration file cannot be written.
     pub fn save_config(&self) -> std::io::Result<()> {
         let Some(path) = &self.config_path else { return Ok(()) };
-        let panel_config = |p: &Panel| PanelConfig { view: p.view, sort: p.sort, show_hidden: p.show_hidden };
+        let panel_config = |p: &Panel| PanelConfig {
+            view: p.view,
+            sort: p.sort,
+            show_hidden: p.show_hidden,
+            filter: p.filter().to_string(),
+        };
         let config = Config {
             style: self.theme.style,
             palette: self.theme.palette,
+            icons: self.theme.icons,
             left: panel_config(&self.panels[0]),
             right: panel_config(&self.panels[1]),
+            ..self.config.clone()
         };
         config.save(path)
     }
@@ -220,6 +281,10 @@ impl App {
 
     /// Reads `path` into panel `side` in the background.
     fn load(&mut self, side: usize, path: PathBuf, focus: Option<OsString>) {
+        self.load_with(side, path, focus, false);
+    }
+
+    fn load_with(&mut self, side: usize, path: PathBuf, focus: Option<OsString>, auto: bool) {
         self.seq[side] += 1;
         let seq = self.seq[side];
         self.panels[side].loading = true;
@@ -228,7 +293,7 @@ impl App {
         let waker = self.waker.clone();
         thread::spawn(move || {
             let result = vfs.read_dir(&path);
-            let _ = tx.send(Bg::Listing { side, seq, path, focus, result });
+            let _ = tx.send(Bg::Listing { side, seq, path, focus, auto, result });
             Self::wake(waker.as_ref());
         });
     }
@@ -243,27 +308,80 @@ impl App {
         self.load(side, path, focus);
     }
 
-    /// Processes results of background work. Returns whether anything changed.
+    /// Processes results of background work and due refreshes. Returns
+    /// whether anything visible changed.
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
         while let Ok(event) = self.rx.try_recv() {
-            changed = true;
-            self.on_background(event);
+            if let Bg::Changed(path) = event {
+                self.on_changed(&path);
+            } else {
+                changed = true;
+                self.on_background(event);
+            }
+        }
+        let now = Instant::now();
+        for side in 0..2 {
+            if let Some((first, last)) = self.changed[side]
+                && !self.panels[side].loading
+                && (now - last >= REFRESH_QUIET || now - first >= REFRESH_MAX_DELAY)
+            {
+                self.changed[side] = None;
+                let path = self.panels[side].path.clone();
+                self.load_with(side, path, None, true);
+            }
         }
         changed
     }
 
+    /// When the next pending refresh is due (for frontends that sleep).
+    #[must_use]
+    pub fn next_refresh(&self) -> Option<Instant> {
+        self.changed.iter().flatten().map(|&(first, last)| (last + REFRESH_QUIET).min(first + REFRESH_MAX_DELAY)).min()
+    }
+
+    /// A change on disk: refresh the panels showing that directory soon.
+    fn on_changed(&mut self, path: &Path) {
+        let now = Instant::now();
+        for side in 0..2 {
+            let dir = self.panels[side].path.as_path();
+            if path == dir || path.parent() == Some(dir) {
+                let first = self.changed[side].map_or(now, |(first, _)| first);
+                self.changed[side] = Some((first, now));
+            }
+        }
+    }
+
     fn on_background(&mut self, event: Bg) {
         match event {
-            Bg::Listing { side, seq, path, focus, result } => {
+            Bg::Listing { side, seq, path, focus, auto, result } => {
                 if seq != self.seq[side] {
                     return;
                 }
                 let panel = &mut self.panels[side];
                 match result {
                     Ok(entries) => {
+                        if panel.path != path {
+                            // Changes seen in the old directory do not matter any more.
+                            self.changed[side] = None;
+                        }
                         panel.push_history(&path);
                         panel.set_listing(path, entries, focus);
+                        self.watcher.watch(side, &self.panels[side].path);
+                    }
+                    Err(_) if auto => {
+                        // The directory went away under us: go to what is left of it, quietly.
+                        panel.loading = false;
+                        if !path.is_dir()
+                            && let Some(existing) = path.ancestors().skip(1).find(|p| p.is_dir())
+                        {
+                            let focus = path
+                                .strip_prefix(existing)
+                                .ok()
+                                .and_then(|rest| rest.components().next())
+                                .map(|c| c.as_os_str().to_os_string());
+                            self.load(side, existing.to_path_buf(), focus);
+                        }
                     }
                     Err(err) => {
                         panel.loading = false;
@@ -299,6 +417,7 @@ impl App {
                     );
                 }
             }
+            Bg::Changed(path) => self.on_changed(&path),
             Bg::Done { report, title, side } => {
                 self.job = None;
                 self.layers.retain(|l| !matches!(l, Layer::Progress(_)));
@@ -442,6 +561,9 @@ impl App {
             KeyCode::Char('u') if ctrl => {
                 self.panels.swap(0, 1);
                 self.seq.swap(0, 1);
+                self.changed.swap(0, 1);
+                self.watcher.watch(0, &self.panels[0].path);
+                self.watcher.watch(1, &self.panels[1].path);
                 self.active = 1 - a;
             }
             KeyCode::Char('r') if ctrl => self.reload(a),
@@ -456,10 +578,13 @@ impl App {
                     [usize::from(n - 3)];
                 self.panels[a].set_sort(key);
             }
-            KeyCode::Char(c @ '1'..='3') if ctrl => {
-                let view = [ViewMode::Brief, ViewMode::Medium, ViewMode::Full][usize::from(c as u8 - b'1')];
-                self.panels[a].set_view(view);
+            KeyCode::Char(c @ '0'..='9') if ctrl => {
+                // Ctrl+1 … Ctrl+9 are modes 0…8, Ctrl+0 is mode 9.
+                let digit = c.to_digit(10).map_or(0, |d| d as usize);
+                self.set_view(a, (digit + 9) % 10);
             }
+            // Only with the kitty keyboard protocol: legacy terminals send Ctrl+I as Tab.
+            KeyCode::Char('i') if ctrl => self.filter_dialog(a),
             KeyCode::Char('\\') if ctrl => self.load(a, PathBuf::from("/"), None),
             KeyCode::PageUp if ctrl => self.go_parent(),
             KeyCode::PageDown if ctrl => {
@@ -519,7 +644,7 @@ impl App {
                 let right = key.code == KeyCode::Right;
                 if !cmd_empty {
                     if right { self.cmdline.right() } else { self.cmdline.left() }
-                } else if self.panels[a].view == ViewMode::Full {
+                } else if self.panels[a].stripes == 1 {
                     // Lynx-like motion.
                     if right {
                         if self.panels[a].current().is_some_and(|e| e.is_dir_like() && !e.is_parent()) {
@@ -609,24 +734,7 @@ impl App {
                     self.on_confirm(index, purpose);
                 }
             }
-            Layer::Menu(menu, _) => match key.code {
-                KeyCode::Esc => {
-                    self.layers.pop();
-                }
-                KeyCode::Up => menu.move_by(-1),
-                KeyCode::Down => menu.move_by(1),
-                KeyCode::PageUp => menu.page_up(),
-                KeyCode::PageDown => menu.page_down(),
-                KeyCode::Home => menu.home(),
-                KeyCode::End => menu.end(),
-                KeyCode::Enter => {
-                    if let Some(Layer::Menu(menu, purpose)) = self.layers.pop() {
-                        return self.on_menu(menu.selected, purpose);
-                    }
-                }
-                KeyCode::Char(c) if !ctrl && !c.is_control() => menu.jump(c),
-                _ => {}
-            },
+            Layer::Menu(..) => return self.menu_key(key),
             Layer::Progress(_) => {
                 if key.code == KeyCode::Esc
                     && let Some(cancel) = &self.job
@@ -646,6 +754,58 @@ impl App {
                 }
                 _ => {}
             },
+        }
+        None
+    }
+
+    /// Keys in a menu (the top layer).
+    fn menu_key(&mut self, key: Key) -> Option<Request> {
+        let ctrl = key.mods.ctrl;
+        let Some(Layer::Menu(menu, purpose)) = self.layers.last_mut() else { return None };
+        // In the location menu: which panel, and the favorite under the cursor.
+        let location = match purpose {
+            MenuPurpose::Location { side, favorite, .. } => {
+                Some((*side, favorite.get(menu.selected).copied().flatten()))
+            }
+            _ => None,
+        };
+        match key.code {
+            KeyCode::Esc => {
+                self.layers.pop();
+            }
+            KeyCode::Up => menu.move_by(-1),
+            KeyCode::Down => menu.move_by(1),
+            KeyCode::PageUp => menu.page_up(),
+            KeyCode::PageDown => menu.page_down(),
+            KeyCode::Home => menu.home(),
+            KeyCode::End => menu.end(),
+            KeyCode::Enter => {
+                if let Some(Layer::Menu(menu, purpose)) = self.layers.pop() {
+                    return self.on_menu(menu.selected, purpose);
+                }
+            }
+            KeyCode::Insert if location.is_some() => {
+                if let Some((side, _)) = location {
+                    self.layers.pop();
+                    self.add_favorite(side);
+                }
+            }
+            KeyCode::Delete if location.is_some_and(|(_, favorite)| favorite.is_some()) => {
+                if let Some((side, Some(favorite))) = location {
+                    self.layers.pop();
+                    self.remove_favorite(side, favorite);
+                }
+            }
+            KeyCode::Char(c) if !ctrl && !c.is_control() => {
+                if let Some(index) = menu.hotkey(c) {
+                    if let Some(Layer::Menu(_, purpose)) = self.layers.pop() {
+                        return self.on_menu(index, purpose);
+                    }
+                } else {
+                    menu.jump(c);
+                }
+            }
+            _ => {}
         }
         None
     }
@@ -900,6 +1060,49 @@ impl App {
         self.layers.push(Layer::Input(dialog, InputPurpose::Select(select)));
     }
 
+    fn filter_dialog(&mut self, side: usize) {
+        let dialog = InputDialog::new(
+            "Filtr panelu",
+            "Zobrazit jen soubory podle masek (za | vyloučit, prázdné = vše):",
+            self.panels[side].filter(),
+        );
+        self.layers.push(Layer::Input(dialog, InputPurpose::Filter(side)));
+    }
+
+    fn set_view(&mut self, side: usize, index: usize) {
+        if let Some(view) = self.views.get(index) {
+            self.panels[side].set_view(index, view.stripes);
+        }
+    }
+
+    /// Ins in the location menu: the panel's directory becomes a favorite.
+    fn add_favorite(&mut self, side: usize) {
+        let path = self.panels[side].path.clone();
+        let index = self.config.favorites.iter().position(|p| *p == path).unwrap_or_else(|| {
+            self.config.favorites.push(path);
+            self.config.favorites.len() - 1
+        });
+        self.persist();
+        self.location_menu_at(side, Some(index));
+    }
+
+    /// Del in the location menu: removes the favorite under the cursor.
+    fn remove_favorite(&mut self, side: usize, index: usize) {
+        if index < self.config.favorites.len() {
+            self.config.favorites.remove(index);
+            self.persist();
+        }
+        let left = self.config.favorites.len();
+        self.location_menu_at(side, (left > 0).then(|| index.min(left - 1)));
+    }
+
+    /// Saves the settings now (after a change the user expects to stay).
+    fn persist(&mut self) {
+        if let Err(err) = self.save_config() {
+            self.message("Nastavení", vec!["Nastavení nelze uložit".to_string(), err.to_string()]);
+        }
+    }
+
     fn delete_dialog(&mut self, to_trash: bool) {
         let (paths, what) = self.targets();
         if paths.is_empty() {
@@ -916,6 +1119,11 @@ impl App {
     }
 
     fn on_input(&mut self, text: &str, purpose: InputPurpose) -> Option<Request> {
+        if let InputPurpose::Filter(side) = purpose {
+            // An empty filter switches it off.
+            self.panels[side].set_filter(text);
+            return None;
+        }
         if text.trim().is_empty() {
             return None;
         }
@@ -958,6 +1166,7 @@ impl App {
             InputPurpose::Select(select) => {
                 self.panels[a].select_mask(text.trim(), select, false);
             }
+            InputPurpose::Filter(_) => {}
         }
         None
     }
@@ -979,6 +1188,11 @@ impl App {
     // ---- menus -------------------------------------------------------------
 
     fn location_menu(&mut self, side: usize) {
+        self.location_menu_at(side, None);
+    }
+
+    /// The location menu; `favorite` puts the cursor on that favorite.
+    fn location_menu_at(&mut self, side: usize, favorite: Option<usize>) {
         let mut items = Vec::new();
         let mut paths = Vec::new();
         if let Some(home) = &self.home {
@@ -997,19 +1211,40 @@ impl App {
             items.push(MenuItem::new(label, format!("{path_text}  {}", mount.fs_type)));
             paths.push(mount.path);
         }
+        let first_favorite = items.len();
+        let mut favorites = vec![None; first_favorite];
+        for (i, path) in self.config.favorites.iter().enumerate() {
+            // Hot keys 1–9 pick the first nine at once.
+            let hotkey = u32::try_from(i + 1).ok().filter(|n| *n <= 9).and_then(|n| char::from_digit(n, 10));
+            let label = format!("{}   {}", hotkey.unwrap_or(' '), panel_ui::display_path(path, self.home.as_deref()));
+            let item = MenuItem::new(label, "★");
+            items.push(match hotkey {
+                Some(key) => item.with_hotkey(key),
+                None => item,
+            });
+            paths.push(path.clone());
+            favorites.push(Some(i));
+        }
         let other = self.panels[1 - side].path.clone();
         items.push(MenuItem::new("⇄   Druhý panel", other.to_string_lossy()));
         paths.push(other);
+        favorites.push(None);
         let current = &self.panels[side].path;
-        let selected = paths
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| current.starts_with(p))
-            .max_by_key(|(_, p)| p.components().count())
-            .map_or(0, |(i, _)| i);
-        let title = if side == 0 { "Levý panel" } else { "Pravý panel" };
+        let selected = favorite.map_or_else(
+            || {
+                paths
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| current.starts_with(p))
+                    .max_by_key(|(_, p)| p.components().count())
+                    .map_or(0, |(i, _)| i)
+            },
+            |f| first_favorite + f,
+        );
+        let title =
+            if side == 0 { "Levý panel · Ins přidat oblíbený" } else { "Pravý panel · Ins přidat oblíbený" };
         let menu = Menu::new(title, items).with_selected(selected);
-        self.layers.push(Layer::Menu(menu, MenuPurpose::Location(side, paths)));
+        self.layers.push(Layer::Menu(menu, MenuPurpose::Location { side, paths, favorite: favorites }));
     }
 
     fn dir_history_menu(&mut self) {
@@ -1039,9 +1274,19 @@ impl App {
         let entries = [
             (OptionItem::Style, "Styl čar", brief(self.theme.style.label())),
             (OptionItem::Palette, "Barvy", self.theme.palette.label().to_string()),
-            (OptionItem::View, "Režim zobrazení", brief(panel.view.label())),
+            (
+                OptionItem::View,
+                "Režim zobrazení",
+                self.views.get(panel.view).map_or_else(String::new, |v| v.name.clone()),
+            ),
             (OptionItem::Sort, "Řazení", sort),
             (OptionItem::Hidden, "Skryté soubory", if panel.show_hidden { "zobrazeny" } else { "skryty" }.to_string()),
+            (
+                OptionItem::Filter,
+                "Filtr panelu",
+                if panel.filter().is_empty() { "vypnut".to_string() } else { panel.filter().to_string() },
+            ),
+            (OptionItem::Icons, "Ikony", self.theme.icons.label().to_string()),
             (OptionItem::Help, "Nápověda", "F1".to_string()),
             (OptionItem::Quit, "Konec", "F10".to_string()),
         ];
@@ -1053,7 +1298,7 @@ impl App {
     fn on_menu(&mut self, index: usize, purpose: MenuPurpose) -> Option<Request> {
         let a = self.active;
         match purpose {
-            MenuPurpose::Location(side, paths) => {
+            MenuPurpose::Location { side, paths, .. } => {
                 if let Some(path) = paths.get(index) {
                     self.active = side;
                     self.load(side, path.clone(), None);
@@ -1083,12 +1328,17 @@ impl App {
                         .push(Layer::Menu(Menu::new("Barvy", items).with_selected(current), MenuPurpose::Palettes));
                 }
                 Some(OptionItem::View) => {
-                    let items = ViewMode::ALL
+                    let items = self
+                        .views
                         .iter()
                         .enumerate()
-                        .map(|(i, v)| MenuItem::new(v.label(), format!("Ctrl+{}", i + 1)))
+                        .map(|(i, v)| {
+                            let key = char::from_digit(u32::try_from((i + 1) % 10).unwrap_or(0), 10).unwrap_or('0');
+                            MenuItem::new(format!("{key}  {}", v.name), format!("{}  Ctrl+{key}", v.codes()))
+                                .with_hotkey(key)
+                        })
                         .collect();
-                    let current = ViewMode::ALL.iter().position(|v| *v == self.panels[a].view).unwrap_or(0);
+                    let current = self.panels[a].view;
                     self.layers.push(Layer::Menu(
                         Menu::new("Režim zobrazení", items).with_selected(current),
                         MenuPurpose::Views,
@@ -1110,25 +1360,32 @@ impl App {
                         panel.set_show_hidden(show);
                     }
                 }
+                Some(OptionItem::Filter) => self.filter_dialog(a),
+                Some(OptionItem::Icons) => {
+                    let items = IconSet::ALL.iter().map(|i| MenuItem::new(i.label(), i.hint())).collect();
+                    let current = IconSet::ALL.iter().position(|i| *i == self.theme.icons).unwrap_or(0);
+                    self.layers.push(Layer::Menu(Menu::new("Ikony", items).with_selected(current), MenuPurpose::Icons));
+                }
                 Some(OptionItem::Help) => self.show_help(),
                 Some(OptionItem::Quit) => return Some(Request::Quit),
                 None => {}
             },
             MenuPurpose::Styles => {
                 if let Some(style) = LineStyle::ALL.get(index) {
-                    self.theme = Theme::new(*style, self.theme.palette);
+                    self.theme.set_style(*style);
                 }
             }
             MenuPurpose::Palettes => {
                 if let Some(palette) = PaletteKind::ALL.get(index) {
-                    self.theme = Theme::new(self.theme.style, *palette);
+                    self.theme.set_palette(*palette);
                 }
             }
-            MenuPurpose::Views => {
-                if let Some(view) = ViewMode::ALL.get(index) {
-                    self.panels[a].set_view(*view);
+            MenuPurpose::Icons => {
+                if let Some(icons) = IconSet::ALL.get(index) {
+                    self.theme.icons = *icons;
                 }
             }
+            MenuPurpose::Views => self.set_view(a, index),
             MenuPurpose::Sorts => {
                 if let Some(key) = SortKey::ALL.get(index) {
                     self.panels[a].set_sort(*key);
@@ -1149,7 +1406,7 @@ impl App {
 
     /// Draws everything. Returns where the text cursor should be.
     pub fn render(&mut self, area: Rect, buf: &mut Buffer) -> Option<(u16, u16)> {
-        let theme = self.theme;
+        let theme = self.theme.clone();
         let c = &theme.colors;
         draw::fill(buf, area, Theme::style(c.cmd_fg, c.screen_bg));
         if area.width < 40 || area.height < 10 {
@@ -1165,8 +1422,16 @@ impl App {
         let home = self.home.clone();
         for side in 0..2 {
             let active = side == self.active;
-            self.geometry[side] =
-                panel_ui::render(buf, rects[side], &mut self.panels[side], active, &theme, home.as_deref());
+            let view = self.panels[side].view.min(self.views.len().saturating_sub(1));
+            self.geometry[side] = panel_ui::render(
+                buf,
+                rects[side],
+                &mut self.panels[side],
+                &self.views[view],
+                active,
+                &theme,
+                home.as_deref(),
+            );
         }
         let prompt = self.prompt(area.width);
         let cmd_area = Rect::new(area.x, area.y + panels_h, area.width, 1);
@@ -1399,18 +1664,196 @@ mod tests {
     }
 
     #[test]
-    fn every_style_and_palette_renders() {
+    fn every_style_palette_and_view_renders() {
         let dir = fixture();
         let mut app = app_in(dir.path());
         for style in LineStyle::ALL {
             for palette in PaletteKind::ALL {
                 app.theme = Theme::new(style, palette);
-                for view in ViewMode::ALL {
-                    app.panels[0].set_view(view);
-                    let text = screen(&mut app);
-                    assert!(text.contains("readme.md"), "{style:?} {palette:?} {view:?}\n{text}");
+                for icons in IconSet::ALL {
+                    app.theme.icons = icons;
+                    for view in 0..app.views.len() {
+                        app.set_view(0, view);
+                        let text = screen(&mut app);
+                        assert!(text.contains("readme.md"), "{style:?} {palette:?} {icons:?} {view}\n{text}");
+                    }
                 }
             }
         }
+    }
+
+    /// Polls until `done` holds (background threads, debounced refreshes).
+    fn wait_until(app: &mut App, mut done: impl FnMut(&App) -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            app.poll();
+            if done(app) {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    fn shows(app: &App, side: usize, name: &str) -> bool {
+        app.panel(side).entries().iter().any(|e| e.display == name)
+    }
+
+    #[test]
+    fn refreshes_when_the_directory_changes() {
+        let dir = fixture();
+        let mut app = app_in(dir.path());
+        // Keep the cursor on a name; the refresh must not move it.
+        press(&mut app, KeyCode::Char('r'), Mods::ALT);
+        press(&mut app, KeyCode::Esc, Mods::NONE);
+        std::fs::write(dir.path().join("added.txt"), b"x").unwrap();
+        assert!(wait_until(&mut app, |app| shows(app, 0, "added.txt") && shows(app, 1, "added.txt")));
+        assert_eq!(app.panel(0).current().unwrap().display, "readme.md");
+        std::fs::remove_file(dir.path().join("notes.txt")).unwrap();
+        assert!(wait_until(&mut app, |app| !shows(app, 0, "notes.txt")));
+    }
+
+    #[test]
+    fn a_deleted_directory_falls_back_to_its_parent() {
+        let dir = fixture();
+        let mut app = app_in(dir.path());
+        press(&mut app, KeyCode::Char('a'), Mods::ALT);
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        settle(&mut app);
+        assert_eq!(app.panel(0).path, dir.path().join("alpha"));
+        std::fs::remove_dir(dir.path().join("alpha")).unwrap();
+        assert!(wait_until(&mut app, |app| app.panel(0).path == dir.path()));
+        assert!(app.layers.is_empty(), "no error dialog for a vanished directory");
+    }
+
+    #[test]
+    fn filter_from_the_options_menu() {
+        let dir = fixture();
+        let mut app = app_in(dir.path());
+        press(&mut app, KeyCode::F(9), Mods::NONE);
+        type_text(&mut app, "f"); // jumps to "Filtr panelu"
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        type_text(&mut app, "*.md");
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        assert!(shows(&app, 0, "readme.md") && !shows(&app, 0, "notes.txt") && shows(&app, 0, "alpha"));
+        assert!(screen(&mut app).contains("[*.md]"));
+        // An empty filter switches it off.
+        app.filter_dialog(0);
+        press(&mut app, KeyCode::Backspace, Mods::NONE);
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        assert!(shows(&app, 0, "notes.txt"));
+    }
+
+    #[test]
+    fn favorites_in_the_location_menu() {
+        let dir = fixture();
+        let config = tempfile::tempdir().unwrap();
+        let config_path = config.path().join("config.toml");
+        let mut app = App::new(Options {
+            left: dir.path().join("alpha"),
+            right: dir.path().to_path_buf(),
+            config_path: Some(config_path.clone()),
+            waker: None,
+        });
+        settle(&mut app);
+        // Ins in Alt+F1 adds the left panel's directory.
+        press(&mut app, KeyCode::F(1), Mods::ALT);
+        press(&mut app, KeyCode::Insert, Mods::NONE);
+        assert!(screen(&mut app).contains("★"));
+        press(&mut app, KeyCode::Esc, Mods::NONE);
+        assert_eq!(Config::load(&config_path).favorites, [dir.path().join("alpha")]);
+        // Elsewhere, the hot key 1 jumps there.
+        app.load(0, dir.path().join("beta"), None);
+        settle(&mut app);
+        press(&mut app, KeyCode::F(1), Mods::ALT);
+        press(&mut app, KeyCode::Char('1'), Mods::NONE);
+        settle(&mut app);
+        assert_eq!(app.panel(0).path, dir.path().join("alpha"));
+        // Del removes it again.
+        press(&mut app, KeyCode::F(1), Mods::ALT);
+        press(&mut app, KeyCode::Char('1'), Mods::NONE);
+        press(&mut app, KeyCode::F(1), Mods::ALT);
+        if let Some(Layer::Menu(menu, _)) = app.layers.last_mut() {
+            menu.selected = menu.items.iter().position(|i| i.hint == "★").unwrap();
+        }
+        press(&mut app, KeyCode::Delete, Mods::NONE);
+        press(&mut app, KeyCode::Esc, Mods::NONE);
+        assert_eq!(Config::load(&config_path).favorites, Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn view_modes_by_ctrl_digits() {
+        let dir = fixture();
+        let mut app = app_in(dir.path());
+        press(&mut app, KeyCode::Char('5'), Mods::CTRL);
+        assert_eq!(app.panel(0).view, 4);
+        let text = screen(&mut app);
+        // A half of 100 columns has no room for owner and group: they drop out.
+        assert!(text.contains("Práva") && text.contains("-rw-r--r--") && !text.contains("Vlastník"), "{text}");
+        press(&mut app, KeyCode::Char('8'), Mods::CTRL);
+        let text = screen(&mut app);
+        assert!(text.contains("Vlastník"), "{text}");
+        #[cfg(unix)]
+        {
+            let user = uzers::get_current_username().unwrap().to_string_lossy().into_owned();
+            assert!(text.contains(&user), "{text}");
+        }
+        press(&mut app, KeyCode::Char('1'), Mods::CTRL);
+        screen(&mut app);
+        assert_eq!(app.panel(0).stripes, 3);
+        press(&mut app, KeyCode::Char('0'), Mods::CTRL);
+        assert_eq!(app.panel(0).view, 9);
+        assert!(screen(&mut app).contains("Změněno"));
+    }
+}
+
+#[cfg(test)]
+mod perf {
+    use super::*;
+
+    /// `NEARMC_BIG=/path cargo test --release -p nearmc-app perf -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs a big directory"]
+    fn big_directory() {
+        let Some(dir) = std::env::var_os("NEARMC_BIG") else { return };
+        let dir = PathBuf::from(dir);
+        let t = Instant::now();
+        let entries = LocalFs.read_dir(&dir).unwrap();
+        let read = t.elapsed();
+        let mut panel = Panel::new(dir.clone());
+        let t = Instant::now();
+        panel.set_listing(dir.clone(), entries.clone(), None);
+        let listing = t.elapsed();
+        let t = Instant::now();
+        panel.set_sort(SortKey::Extension);
+        let by_ext = t.elapsed();
+        let t = Instant::now();
+        panel.set_sort(SortKey::Size);
+        let by_size = t.elapsed();
+        let t = Instant::now();
+        panel.set_filter("*.rs");
+        let filter = t.elapsed();
+        panel.set_filter("");
+        let t = Instant::now();
+        panel.set_listing(dir.clone(), entries, None);
+        let refresh = t.elapsed();
+        let mut app = App::new(Options { left: dir.clone(), right: dir, config_path: None, waker: None });
+        while app.busy() {
+            app.poll();
+            thread::sleep(Duration::from_millis(5));
+        }
+        let area = Rect::new(0, 0, 200, 60);
+        let mut buf = Buffer::empty(area);
+        app.render(area, &mut buf);
+        let t = Instant::now();
+        for _ in 0..20 {
+            app.render(area, &mut buf);
+        }
+        let frame = t.elapsed() / 20;
+        println!(
+            "{} entries: read {read:?}, listing {listing:?}, sort by ext {by_ext:?}, by size {by_size:?}, \
+             filter {filter:?}, refresh {refresh:?}, frame {frame:?}",
+            app.panel(0).entries().len()
+        );
     }
 }

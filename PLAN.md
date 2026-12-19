@@ -246,8 +246,10 @@ Rozložení zůstává v mřížce buněk, takže klávesnice, myš a sloupce fu
 - **Kolize s desktopovým prostředím:** některá DE zabírají `Ctrl+F1…F12` nebo `Alt+F1` (přepínání ploch, menu). Upozornit na ně a nabídnout alternativy.
 - **Terminálový frontend** (legacy terminály nepřenášejí vše; ověřeno v prototypu):
   - `Alt+písmeno` přichází jako ESC + písmeno (crossterm to rozpozná);
-  - `Ctrl+1` přijde jako `1`, `Ctrl+3` jako ESC: **nejdou rozlišit**, režimy zobrazení jsou proto i v menu F9;
-  - `Ctrl+2` přijde jako `Ctrl+Mezerník`, `Ctrl+4` jako `Ctrl+\`, `Ctrl+5` jako `Ctrl+]`: frontend je mapuje zpět;
+  - `Ctrl+1`, `Ctrl+9`, `Ctrl+0` přijdou jako číslice, `Ctrl+3` jako ESC, `Ctrl+8` jako Backspace: **nejdou rozlišit**, režimy zobrazení jsou proto i v menu F9 (horké klávesy 1–0);
+  - `Ctrl+2` přijde jako `Ctrl+Mezerník` (frontend ho mapuje zpět), `Ctrl+6` a `Ctrl+7` projdou;
+  - `Ctrl+4` a `Ctrl+5` jsou na drátě totéž co `Ctrl+\` a `Ctrl+]` a berou se tak;
+  - `Ctrl+I` je Tab: filtr panelu je proto i v menu F9;
   - `Ctrl+Enter` nejde rozlišit od Enter: záložní `Ctrl+J`;
   - numerické `+ - *` nejsou rozlišitelné: fungují jen při prázdné příkazové řádce;
   - řešení: kitty keyboard protocol, pokud je k dispozici (`supports_keyboard_enhancement()`), jinak záložní mapování; upozornit na menu akcelerátory v gnome-terminalu a `escape-time` v tmux.
@@ -361,7 +363,20 @@ Hotovo (crates `nearmc-core`, `nearmc-vfs`, `nearmc-ui`, `nearmc-app`, `nearmc-t
 - F9 nastavení (styl čar, paleta, režim, řazení), F1 nápověda, myš, uložení do `~/.config/nearmc/config.toml`;
 - všech pět stylů čar a tři palety.
 
-Zbývá z fází 1–4: sledování změn (`notify`), dialogy konfliktů a chyb, zachování vlastníka a xattr, persistentní shell v PTY, asociace souborů, CI matice.
+**Fáze 2 (Plnohodnotné panely) – hotovo v TUI:**
+- **10 režimů zobrazení `Ctrl+1…0`** se sloupci z configu v syntaxi FARu (`columns = "N,S,D,T"`, `widths = "0,8,8,5"`, více `N` = pruhy). Sloupce: název, velikost, datum, čas, změněno/vytvořeno/přístup, práva, vlastník, skupina, počet odkazů, přípona. Úzký panel vypouští sloupce zprava, jméno má vždy aspoň 8 znaků.
+- **Sledování změn:** inotify přes `notify`, debounce 200 ms (nejdéle 1 s, takže při dlouhé kopii panel žije). Na discích, kde inotify nevidí cizí změny (9p/drvfs ve WSL, NFS, CIFS, FUSE), se navíc každých 1,5 s kontroluje čas změny adresáře. Ověřeno: soubor vytvořený z Windows se ve WSL objeví do ~1 s. Smazaný adresář panel tiše opustí k nejbližšímu existujícímu rodiči.
+- **Filtr panelu** (`Ctrl+I`, F9): masky FARu včetně vylučování za `|` (`*.rs,*.toml|build.rs`), adresáře zůstávají vidět, filtr je v titulku panelu a ukládá se.
+- **Zvýrazňování podle masek** z configu (`[[highlight]]`, barva = role palety nebo `#rrggbb`); výchozí skupiny: dočasné, archivy, média, dokumenty, zdrojáky.
+- **Ikony** typů souborů v F9 ve dvou sadách. *Jednoduché* používají jen běžné znaky (`▸ » → × * ■ ☼ ♪ ► ≡ λ ·`), které mají Cascadia Mono, Consolas i DejaVu Sans Mono, takže fungují bez instalace písma. *Nerd Font* potřebuje Nerd Font **v terminálu**: ve WSL to znamená písmo nainstalované ve Windows a nastavené ve Windows Terminalu. Bez něj Windows doplní znaky ze Segoe Fluent Icons, které mají na stejných místech jiné symboly.
+- **Oblíbené adresáře** v `Alt+F1/F2`: `Ins` přidá, `Del` odebere, `1–9` skočí.
+- Vlastník a skupina (jména s cache), čas vytvoření a přístupu.
+- **Výkon** (100 500 položek, release): načtení 270 ms na pozadí; výpis 46 ms, obnovení 37 ms, řazení podle přípony 44 ms, filtr 24 ms, snímek 1,5 ms. Lazy `stat` zatím není potřeba.
+- Menu: horké klávesy, první písmeno hledá od začátku.
+
+Z fáze 2 zbývá jen to, co terminál neumí: KeyBar podle držených modifikátorů a drag & drop přijdou s GPU frontendem.
+
+Zbývá z fází 1, 3 a 4: dialogy konfliktů a chyb, zachování vlastníka a xattr, persistentní shell v PTY, asociace souborů, CI matice.
 
 ### Fáze 0: Research a technický PoC (≈2 týdny), rozhodne se go/no-go
 - Prostudovat FAR3 (nápovědu jako specifikaci, `far/` zdrojáky) a sepsat `docs/keymap.md` s platformovými poznámkami.

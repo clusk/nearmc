@@ -4,6 +4,7 @@
 pub mod local;
 pub mod mounts;
 pub mod ops;
+pub mod watch;
 
 use std::io;
 use std::path::Path;
@@ -33,3 +34,4 @@ pub trait Vfs: Send + Sync {
 }
 
 pub use local::LocalFs;
+pub use watch::DirWatcher;

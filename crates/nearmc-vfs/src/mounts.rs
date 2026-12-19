@@ -1,6 +1,6 @@
 //! Mount points for the location menu (FAR's "change drive", Alt+F1/F2).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A mounted file system worth offering in the location menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,6 +20,37 @@ const DATA_FS: [&str; 16] = [
 #[must_use]
 pub fn list() -> Vec<Mount> {
     std::fs::read_to_string("/proc/self/mountinfo").map_or_else(|_| Vec::new(), |s| parse_mountinfo(&s))
+}
+
+/// File system type of the mount that holds `path` (the longest mount
+/// point that is a prefix of it).
+#[must_use]
+pub fn fs_type_of(path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
+    fs_type_in(&text, path)
+}
+
+fn fs_type_in(text: &str, path: &Path) -> Option<String> {
+    let mut best: Option<(usize, String)> = None;
+    for line in text.lines() {
+        let Some(mount_point) = line.split(' ').nth(4) else { continue };
+        let Some(fs_type) = line.split(" - ").nth(1).and_then(|rest| rest.split(' ').next()) else { continue };
+        let mount_point = PathBuf::from(unescape(mount_point));
+        let depth = mount_point.components().count();
+        // Later lines win on equal depth: they are mounted over earlier ones.
+        if path.starts_with(&mount_point) && best.as_ref().is_none_or(|(d, _)| depth >= *d) {
+            best = Some((depth, fs_type.to_string()));
+        }
+    }
+    best.map(|(_, fs_type)| fs_type)
+}
+
+/// File systems where inotify misses changes made elsewhere: network
+/// shares, FUSE, and the Windows drives of WSL (changes made from Windows).
+#[must_use]
+pub fn needs_polling(fs_type: &str) -> bool {
+    matches!(fs_type, "9p" | "v9fs" | "drvfs" | "virtiofs" | "nfs" | "nfs4" | "cifs" | "smb3" | "smbfs")
+        || fs_type.starts_with("fuse")
 }
 
 fn parse_mountinfo(text: &str) -> Vec<Mount> {
@@ -86,5 +117,9 @@ mod tests {
         let paths: Vec<_> = mounts.iter().map(|m| m.path.to_string_lossy().into_owned()).collect();
         assert_eq!(paths, ["/mnt/c", "/mnt/my disk"]);
         assert_eq!(mounts[0].fs_type, "9p");
+        assert_eq!(fs_type_in(text, Path::new("/mnt/c/Users")).as_deref(), Some("9p"));
+        assert_eq!(fs_type_in(text, Path::new("/home/user")).as_deref(), Some("ext4"));
+        assert_eq!(fs_type_in(text, Path::new("/mnt/my disk/x")).as_deref(), Some("drvfs"));
+        assert!(needs_polling("9p") && needs_polling("fuse.sshfs") && !needs_polling("ext4"));
     }
 }

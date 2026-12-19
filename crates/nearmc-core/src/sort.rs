@@ -63,6 +63,17 @@ pub fn sort_entries(entries: &mut [Entry], mode: SortMode) {
         }
         return;
     }
+    if mode.key == SortKey::Extension {
+        // Extensions are computed once per entry, not per comparison: by
+        // name first, then a stable sort by extension keeps names in order.
+        sort_entries(entries, SortMode { key: SortKey::Name, reverse: mode.reverse });
+        if mode.reverse {
+            entries.sort_by_cached_key(|e| (group(e), std::cmp::Reverse(e.extension())));
+        } else {
+            entries.sort_by_cached_key(|e| (group(e), e.extension()));
+        }
+        return;
+    }
     entries.sort_by(|a, b| {
         group(a).cmp(&group(b)).then_with(|| {
             let ord = compare(a, b, mode.key);
@@ -94,8 +105,7 @@ fn reverse_groups(entries: &mut [Entry]) {
 fn compare(a: &Entry, b: &Entry, key: SortKey) -> Ordering {
     let by_name = || natural_cmp(&a.display, &b.display);
     match key {
-        SortKey::Name | SortKey::Unsorted => by_name(),
-        SortKey::Extension => a.extension().cmp(&b.extension()).then_with(by_name),
+        SortKey::Name | SortKey::Unsorted | SortKey::Extension => by_name(),
         // Newest first, like FAR's default for modification time.
         SortKey::Modified => b.modified.cmp(&a.modified).then_with(by_name),
         // Largest first.
@@ -179,6 +189,12 @@ mod tests {
         assert_eq!(names(&entries), ["..", "zdir", "adir", "b.txt", "a.rs"]);
         sort_entries(&mut entries, SortMode { key: SortKey::Extension, reverse: false });
         assert_eq!(names(&entries), ["..", "adir", "zdir", "a.rs", "b.txt"]);
+        entries.push(Entry::new("c.rs", EntryKind::File));
+        entries.push(Entry::new("Makefile", EntryKind::File));
+        sort_entries(&mut entries, SortMode { key: SortKey::Extension, reverse: false });
+        assert_eq!(names(&entries), ["..", "adir", "zdir", "Makefile", "a.rs", "c.rs", "b.txt"]);
+        sort_entries(&mut entries, SortMode { key: SortKey::Extension, reverse: true });
+        assert_eq!(names(&entries), ["..", "zdir", "adir", "b.txt", "c.rs", "a.rs", "Makefile"]);
     }
 
     #[test]

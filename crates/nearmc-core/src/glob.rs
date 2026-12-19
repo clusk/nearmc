@@ -1,11 +1,24 @@
-//! Wildcard masks (`*`, `?`) for selection and quick search.
+//! Wildcard masks (`*`, `?`) for selection, filters, highlighting and
+//! quick search.
+//!
+//! Mask lists use FAR's syntax: masks separated by `,` or `;`, and an
+//! optional `|` after which come exclusions: `*.rs,*.toml|build.rs`.
 
 /// Case-insensitive match of the whole `text` against `pattern`, where `*`
 /// matches any run of characters and `?` exactly one.
 #[must_use]
 pub fn wildcard_match(pattern: &str, text: &str) -> bool {
-    let p: Vec<char> = pattern.chars().flat_map(char::to_lowercase).collect();
-    let t: Vec<char> = text.chars().flat_map(char::to_lowercase).collect();
+    let p = lower_chars(pattern);
+    let t = lower_chars(text);
+    match_chars(&p, &t)
+}
+
+fn lower_chars(text: &str) -> Vec<char> {
+    text.chars().flat_map(char::to_lowercase).collect()
+}
+
+/// [`wildcard_match`] on already lower-cased characters.
+fn match_chars(p: &[char], t: &[char]) -> bool {
     let (mut pi, mut ti) = (0, 0);
     // Position of the last `*` and the text index it is currently matched up to.
     let mut star: Option<(usize, usize)> = None;
@@ -27,19 +40,55 @@ pub fn wildcard_match(pattern: &str, text: &str) -> bool {
     p[pi..].iter().all(|&c| c == '*')
 }
 
-/// Matches `name` against a mask list such as `*.rs,*.toml;Makefile`
-/// (separated by `,` or `;`). An empty mask matches everything.
-#[must_use]
-pub fn mask_match(masks: &str, name: &str) -> bool {
-    let mut any = false;
-    for mask in masks.split([',', ';']).map(str::trim).filter(|m| !m.is_empty()) {
-        any = true;
+/// A compiled mask list (see the module docs), cheap to test many names
+/// against.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MaskSet {
+    include: Vec<Vec<char>>,
+    exclude: Vec<Vec<char>>,
+    /// `*.*` or `*` among the inclusions.
+    include_all: bool,
+}
+
+impl MaskSet {
+    #[must_use]
+    pub fn new(masks: &str) -> Self {
+        let (include, exclude) = masks.split_once('|').unwrap_or((masks, ""));
+        let split = |text: &str| -> Vec<Vec<char>> {
+            text.split([',', ';']).map(str::trim).filter(|m| !m.is_empty()).map(lower_chars).collect()
+        };
+        let mut include = split(include);
         // FAR treats `*.*` as "everything", including names without a dot.
-        if mask == "*.*" || wildcard_match(mask, name) {
+        let include_all = include.iter().any(|m| m.iter().collect::<String>() == "*.*" || m == &['*']);
+        if include_all {
+            include.clear();
+        }
+        Self { include, exclude: split(exclude), include_all }
+    }
+
+    /// Matches everything (no masks at all).
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.include.is_empty() && self.exclude.is_empty()
+    }
+
+    #[must_use]
+    pub fn matches(&self, name: &str) -> bool {
+        if self.is_empty() {
             return true;
         }
+        let text = lower_chars(name);
+        let included =
+            self.include_all || self.include.is_empty() || self.include.iter().any(|m| match_chars(m, &text));
+        included && !self.exclude.iter().any(|m| match_chars(m, &text))
     }
-    !any
+}
+
+/// Matches `name` against a mask list such as `*.rs,*.toml;Makefile|*.bak`.
+/// An empty mask list matches everything.
+#[must_use]
+pub fn mask_match(masks: &str, name: &str) -> bool {
+    MaskSet::new(masks).matches(name)
 }
 
 /// Quick-search test: does `name` start with `pattern` (wildcards allowed)?
@@ -72,6 +121,17 @@ mod tests {
         assert!(!mask_match("*.rs;*.toml", "README.md"));
         assert!(mask_match("*.*", "Makefile"));
         assert!(mask_match("", "anything"));
+    }
+
+    #[test]
+    fn exclusions() {
+        assert!(mask_match("*.rs|build.rs", "main.rs"));
+        assert!(!mask_match("*.rs|build.rs", "build.rs"));
+        // Only exclusions: everything else matches.
+        assert!(mask_match("|*.o,*.tmp", "main.c"));
+        assert!(!mask_match("|*.o,*.tmp", "main.O"));
+        assert!(!mask_match("*.*|*.bak", "x.bak"));
+        assert!(MaskSet::new(" ").is_empty());
     }
 
     #[test]

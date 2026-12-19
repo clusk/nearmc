@@ -2,6 +2,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,10 +32,15 @@ pub struct Entry {
     pub kind: EntryKind,
     pub size: u64,
     pub modified: Option<SystemTime>,
+    pub created: Option<SystemTime>,
+    pub accessed: Option<SystemTime>,
     /// Unix mode bits (permissions and type); 0 where unknown.
     pub mode: u32,
     pub uid: u32,
     pub gid: u32,
+    /// Owner and group names (shared: many entries have the same).
+    pub owner: Option<Arc<str>>,
+    pub group: Option<Arc<str>>,
     pub nlink: u64,
     pub link_target: Option<PathBuf>,
 }
@@ -45,7 +51,22 @@ impl Entry {
     pub fn new(name: impl Into<OsString>, kind: EntryKind) -> Self {
         let name = name.into();
         let display = display_name(&name);
-        Self { name, display, kind, size: 0, modified: None, mode: 0, uid: 0, gid: 0, nlink: 1, link_target: None }
+        Self {
+            name,
+            display,
+            kind,
+            size: 0,
+            modified: None,
+            created: None,
+            accessed: None,
+            mode: 0,
+            uid: 0,
+            gid: 0,
+            owner: None,
+            group: None,
+            nlink: 1,
+            link_target: None,
+        }
     }
 
     /// The synthetic `..` entry.

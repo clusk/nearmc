@@ -11,6 +11,10 @@ authors.workspace = true
 nearmc-core.workspace = true
 
 trash.workspace = true
+notify.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+uzers.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -24,6 +24,7 @@ toml = "1"
 trash = "5"
 unicode-width = "0.2"
 uzers = "0.12"
+notify = "9"
 
 # dev
 tempfile = "3"

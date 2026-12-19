@@ -2,31 +2,81 @@
 
 use std::path::{Path, PathBuf};
 
-use nearmc_core::{SortMode, ViewMode};
-use nearmc_ui::{LineStyle, PaletteKind};
-use serde::{Deserialize, Serialize};
+use nearmc_core::view::DEFAULT_VIEW;
+use nearmc_core::{SortMode, ViewSpec};
+use nearmc_ui::{Highlight, IconSet, LineStyle, PaletteKind};
+use serde::{Deserialize, Deserializer, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// View modes: Ctrl+1 … Ctrl+9, Ctrl+0.
+pub const VIEW_COUNT: usize = 10;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PanelConfig {
-    pub view: ViewMode,
+    /// View mode: 0 = Ctrl+1 … 9 = Ctrl+0.
+    #[serde(deserialize_with = "view_index")]
+    pub view: usize,
     pub sort: SortMode,
     pub show_hidden: bool,
+    /// Panel filter (mask list, `|` starts exclusions).
+    pub filter: String,
 }
 
 impl Default for PanelConfig {
     fn default() -> Self {
-        Self { view: ViewMode::Full, sort: SortMode::default(), show_hidden: true }
+        Self { view: DEFAULT_VIEW, sort: SortMode::default(), show_hidden: true, filter: String::new() }
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// A view index, or a name as the first prototype wrote it.
+fn view_index<'de, D: Deserializer<'de>>(deserializer: D) -> Result<usize, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Raw {
+        Index(usize),
+        Name(String),
+    }
+    Ok(match Raw::deserialize(deserializer)? {
+        Raw::Index(index) => index.min(VIEW_COUNT - 1),
+        Raw::Name(name) => match name.as_str() {
+            "brief" => 0,
+            "medium" => 1,
+            _ => DEFAULT_VIEW,
+        },
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub style: LineStyle,
     pub palette: PaletteKind,
+    /// Icons in front of names: `off`, `simple` (any font) or `nerd`
+    /// (needs a Nerd Font in the terminal).
+    pub icons: IconSet,
+    /// Directory shortcuts: Alt+F1/F2, hot keys 1–9.
+    pub favorites: Vec<PathBuf>,
     pub left: PanelConfig,
     pub right: PanelConfig,
+    /// The ten view modes (Ctrl+1 … Ctrl+0); columns as in FAR.
+    pub views: Vec<ViewSpec>,
+    /// File colors by mask; the first matching rule wins.
+    pub highlight: Vec<Highlight>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            style: LineStyle::default(),
+            palette: PaletteKind::default(),
+            icons: IconSet::Off,
+            favorites: Vec::new(),
+            left: PanelConfig::default(),
+            right: PanelConfig::default(),
+            views: ViewSpec::defaults(),
+            highlight: Highlight::defaults(),
+        }
+    }
 }
 
 impl Config {
@@ -43,7 +93,18 @@ impl Config {
     /// Reads the file; anything missing or broken falls back to defaults.
     #[must_use]
     pub fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path).ok().and_then(|text| toml::from_str(&text).ok()).unwrap_or_default()
+        let mut config: Self =
+            std::fs::read_to_string(path).ok().and_then(|text| toml::from_str(&text).ok()).unwrap_or_default();
+        config.normalize();
+        config
+    }
+
+    /// Exactly [`VIEW_COUNT`] views (missing ones from the defaults).
+    fn normalize(&mut self) {
+        let defaults = ViewSpec::defaults();
+        self.views.truncate(VIEW_COUNT);
+        let have = self.views.len();
+        self.views.extend(defaults.into_iter().skip(have));
     }
 
     /// # Errors
@@ -66,12 +127,50 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sub/config.toml");
         let mut config = Config { style: LineStyle::FarClassic, palette: PaletteKind::FarBlue, ..Config::default() };
-        config.right.view = ViewMode::Medium;
+        config.right.view = 4;
+        config.right.filter = "*.rs|build.rs".into();
+        config.favorites.push(PathBuf::from("/mnt/c/Users"));
         config.save(&path).unwrap();
         assert_eq!(Config::load(&path), config);
         std::fs::write(&path, "style = \"bogus\"").unwrap();
         assert_eq!(Config::load(&path), Config::default());
         std::fs::write(&path, "palette = \"light\"").unwrap();
         assert_eq!(Config::load(&path).palette, PaletteKind::Light);
+    }
+
+    #[test]
+    fn icon_settings_old_and_new() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        for (text, icons) in [
+            ("icons = true", IconSet::Nerd),
+            ("icons = false", IconSet::Off),
+            ("icons = \"simple\"", IconSet::Simple),
+            ("icons = \"nerd\"", IconSet::Nerd),
+        ] {
+            std::fs::write(&path, text).unwrap();
+            assert_eq!(Config::load(&path).icons, icons, "{text}");
+        }
+        let config = Config { icons: IconSet::Simple, ..Config::default() };
+        config.save(&path).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("icons = \"simple\""));
+    }
+
+    #[test]
+    fn reads_the_first_prototype_format_and_fills_missing_views() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "style = \"far_classic\"\n[left]\nview = \"medium\"\n[right]\nview = \"full\"\n\
+             [[views]]\nname = \"Jen jména\"\ncolumns = \"N,N,N,N\"\n",
+        )
+        .unwrap();
+        let config = Config::load(&path);
+        assert_eq!(config.style, LineStyle::FarClassic);
+        assert_eq!((config.left.view, config.right.view), (1, DEFAULT_VIEW));
+        assert_eq!(config.views.len(), VIEW_COUNT);
+        assert_eq!(config.views[0].stripes, 4);
+        assert_eq!(config.views[2], ViewSpec::defaults()[2]);
     }
 }

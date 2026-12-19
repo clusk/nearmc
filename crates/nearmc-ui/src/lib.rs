@@ -15,4 +15,4 @@ pub use ratatui_core::buffer::Buffer;
 pub use ratatui_core::layout::Rect;
 
 pub use field::TextField;
-pub use theme::{LineStyle, PaletteKind, Theme};
+pub use theme::{Highlight, IconSet, LineStyle, PaletteKind, Theme};

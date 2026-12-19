@@ -1,10 +1,11 @@
 //! The local file system.
 
+use std::collections::HashMap;
 use std::fs::{self, Metadata};
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
-use nearmc_core::entry::display_name;
 use nearmc_core::{Entry, EntryKind};
 
 use crate::{Capabilities, Vfs};
@@ -14,6 +15,7 @@ pub struct LocalFs;
 
 impl Vfs for LocalFs {
     fn read_dir(&self, path: &Path) -> io::Result<Vec<Entry>> {
+        let mut names = Names::default();
         let mut entries = Vec::new();
         for item in fs::read_dir(path)? {
             let Ok(item) = item else { continue };
@@ -22,7 +24,7 @@ impl Vfs for LocalFs {
             // An entry that vanished meanwhile, or that we may not stat, is
             // still shown (FAR shows it too), just without metadata.
             let entry = match fs::symlink_metadata(&full) {
-                Ok(meta) => entry_from(name, &full, &meta),
+                Ok(meta) => entry_from(name, &full, &meta, &mut names),
                 Err(_) => Entry::new(name, EntryKind::Other),
             };
             entries.push(entry);
@@ -35,7 +37,32 @@ impl Vfs for LocalFs {
     }
 }
 
-fn entry_from(name: std::ffi::OsString, full: &Path, meta: &Metadata) -> Entry {
+/// Owner and group names looked up once per listing.
+#[derive(Default)]
+struct Names {
+    users: HashMap<u32, Option<Arc<str>>>,
+    groups: HashMap<u32, Option<Arc<str>>>,
+}
+
+impl Names {
+    #[cfg(unix)]
+    fn user(&mut self, uid: u32) -> Option<Arc<str>> {
+        self.users
+            .entry(uid)
+            .or_insert_with(|| uzers::get_user_by_uid(uid).map(|u| Arc::from(u.name().to_string_lossy().as_ref())))
+            .clone()
+    }
+
+    #[cfg(unix)]
+    fn group(&mut self, gid: u32) -> Option<Arc<str>> {
+        self.groups
+            .entry(gid)
+            .or_insert_with(|| uzers::get_group_by_gid(gid).map(|g| Arc::from(g.name().to_string_lossy().as_ref())))
+            .clone()
+    }
+}
+
+fn entry_from(name: std::ffi::OsString, full: &Path, meta: &Metadata, names: &mut Names) -> Entry {
     let file_type = meta.file_type();
     let mut size = meta.len();
     let mut link_target = None;
@@ -60,20 +87,13 @@ fn entry_from(name: std::ffi::OsString, full: &Path, meta: &Metadata) -> Entry {
     if kind == EntryKind::Dir {
         size = 0;
     }
-    let display = display_name(&name);
-    let mut entry = Entry {
-        name,
-        display,
-        kind,
-        size,
-        modified: meta.modified().ok(),
-        mode: 0,
-        uid: 0,
-        gid: 0,
-        nlink: 1,
-        link_target,
-    };
-    fill_unix(&mut entry, meta);
+    let mut entry = Entry::new(name, kind);
+    entry.size = size;
+    entry.modified = meta.modified().ok();
+    entry.created = meta.created().ok();
+    entry.accessed = meta.accessed().ok();
+    entry.link_target = link_target;
+    fill_unix(&mut entry, meta, names);
     entry
 }
 
@@ -97,11 +117,13 @@ fn special_kind(_: fs::FileType) -> EntryKind {
 }
 
 #[cfg(unix)]
-fn fill_unix(entry: &mut Entry, meta: &Metadata) {
+fn fill_unix(entry: &mut Entry, meta: &Metadata, names: &mut Names) {
     use std::os::unix::fs::MetadataExt;
     entry.mode = meta.mode();
     entry.uid = meta.uid();
     entry.gid = meta.gid();
+    entry.owner = names.user(entry.uid);
+    entry.group = names.group(entry.gid);
     entry.nlink = meta.nlink();
     // A symlink's own mode is always 0777; show the target's execute bits.
     if let EntryKind::Symlink { broken: false, .. } = entry.kind {
@@ -110,7 +132,7 @@ fn fill_unix(entry: &mut Entry, meta: &Metadata) {
 }
 
 #[cfg(not(unix))]
-fn fill_unix(_: &mut Entry, _: &Metadata) {}
+fn fill_unix(_: &mut Entry, _: &Metadata, _: &mut Names) {}
 
 #[cfg(test)]
 mod tests {
@@ -132,6 +154,11 @@ mod tests {
         assert_eq!(find("file.txt").kind, EntryKind::File);
         assert_eq!(find("file.txt").size, 5);
         assert_eq!(find("sub").kind, EntryKind::Dir);
+        #[cfg(unix)]
+        {
+            let current = uzers::get_current_username().unwrap();
+            assert_eq!(find("file.txt").owner.as_deref(), Some(current.to_string_lossy().as_ref()));
+        }
         #[cfg(unix)]
         {
             assert_eq!(find("link").kind, EntryKind::Symlink { to_dir: true, broken: false });

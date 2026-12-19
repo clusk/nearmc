@@ -154,17 +154,25 @@ impl ConfirmDialog {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuItem {
     pub label: String,
     /// Right-aligned extra text (a path, a key, a check mark).
     pub hint: String,
+    /// Pressing this key picks the item at once.
+    pub hotkey: Option<char>,
 }
 
 impl MenuItem {
     #[must_use]
     pub fn new(label: impl Into<String>, hint: impl Into<String>) -> Self {
-        Self { label: label.into(), hint: hint.into() }
+        Self { label: label.into(), hint: hint.into(), hotkey: None }
+    }
+
+    #[must_use]
+    pub const fn with_hotkey(mut self, key: char) -> Self {
+        self.hotkey = Some(key);
+        self
     }
 }
 
@@ -176,12 +184,14 @@ pub struct Menu {
     pub selected: usize,
     top: usize,
     page: usize,
+    /// A letter was typed already: the next one continues from the cursor.
+    jumped: bool,
 }
 
 impl Menu {
     #[must_use]
     pub fn new(title: &str, items: Vec<MenuItem>) -> Self {
-        Self { title: title.to_string(), items, selected: 0, top: 0, page: 10 }
+        Self { title: title.to_string(), items, selected: 0, top: 0, page: 10, jumped: false }
     }
 
     #[must_use]
@@ -213,13 +223,24 @@ impl Menu {
         self.selected = self.items.len().saturating_sub(1);
     }
 
+    /// The item whose hot key is `c`.
+    #[must_use]
+    pub fn hotkey(&self, c: char) -> Option<usize> {
+        let c = c.to_lowercase().next().unwrap_or(c);
+        self.items.iter().position(|item| item.hotkey == Some(c))
+    }
+
     /// Jumps to the next item starting with `c`.
+    ///
+    /// The first letter after opening searches from the top (the item
+    /// already under the cursor counts), further ones go to the next match.
     pub fn jump(&mut self, c: char) {
         let lower: String = c.to_lowercase().collect();
-        let n = self.items.len();
-        if let Some(i) = (1..=n)
-            .map(|d| (self.selected + d) % n.max(1))
-            .find(|&i| self.items[i].label.to_lowercase().starts_with(&lower))
+        let n = self.items.len().max(1);
+        let start = if self.jumped { self.selected + 1 } else { 0 };
+        self.jumped = true;
+        if let Some(i) =
+            (0..n).map(|d| (start + d) % n).find(|&i| self.items[i].label.to_lowercase().starts_with(&lower))
         {
             self.selected = i;
         }
@@ -379,4 +400,25 @@ pub fn key_bar(buf: &mut Buffer, area: Rect, labels: &[&str; 10], theme: &Theme)
 #[must_use]
 pub fn screen_style(theme: &Theme) -> Style {
     Theme::style(theme.colors.cmd_fg, theme.colors.screen_bg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typing_letters_in_a_menu() {
+        let items = ["Styl", "Barvy", "Skryté", "Sloupce"].map(|l| MenuItem::new(l, "")).to_vec();
+        let mut menu = Menu::new("m", items);
+        menu.jump('s');
+        assert_eq!(menu.selected, 0, "the first S is the one under the cursor");
+        menu.jump('s');
+        assert_eq!(menu.selected, 2);
+        menu.jump('S');
+        assert_eq!(menu.selected, 3);
+        menu.jump('s');
+        assert_eq!(menu.selected, 0, "wraps around");
+        menu.jump('x');
+        assert_eq!(menu.selected, 0, "no match keeps the cursor");
+    }
 }
