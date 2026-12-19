@@ -5,6 +5,13 @@ verze se řídí [sémantickým verzováním](https://semver.org/lang/cs/).
 
 ## [Nevydáno]
 
+### Opraveno
+- macOS: panel po prvním příkazu nepřejde z `/var/…` na `/private/var/…`
+  (shell dostane cestu tak, jak ji zná panel).
+- Windows: sloupec práv ukazuje `rw-r--r--`, u souborů jen pro čtení
+  `r--r--r--`, místo `rwxrwxrwx` u všeho.
+- CI: testy na Windows a macOS doběhnou všechny, i když některý selže.
+
 ## [0.4.0] – 2026-12-19
 
 Fáze 4: souborové operace.

@@ -68,6 +68,9 @@ impl Session {
         let mut command = CommandBuilder::new(program);
         command.args(&args);
         command.cwd(cwd);
+        // The shell keeps the path as given rather than resolving links
+        // (macOS: /var is /private/var), so the panel stays where it was.
+        command.env("PWD", cwd);
         for (key, value) in env {
             command.env(key, value);
         }
@@ -361,6 +364,7 @@ mod tests {
         let mut command = CommandBuilder::new(program);
         command.args(&args);
         command.cwd(cwd);
+        command.env("PWD", cwd);
         command.env("HOME", home);
         command.env_remove("ZDOTDIR");
         for (key, value) in env {

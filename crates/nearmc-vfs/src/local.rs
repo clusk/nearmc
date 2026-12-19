@@ -132,10 +132,12 @@ fn fill_unix(entry: &mut Entry, meta: &Metadata, names: &mut Names) {
     }
 }
 
-/// Elsewhere only "read-only" is known: shown as missing write bits.
+/// Elsewhere only "read-only" is known: shown like the usual Unix modes,
+/// without write bits when read-only.
 #[cfg(not(unix))]
 fn fill_unix(entry: &mut Entry, meta: &Metadata, _: &mut Names) {
-    entry.mode = if meta.permissions().readonly() { 0o555 } else { 0o777 };
+    let mode = if meta.is_dir() { 0o755 } else { 0o644 };
+    entry.mode = if meta.permissions().readonly() { mode & !0o222 } else { mode };
 }
 
 #[cfg(test)]
