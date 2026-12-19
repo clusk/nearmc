@@ -2,7 +2,7 @@
 
 Dvoupanelový správce souborů ve stylu **FAR Manageru 3** (s prvky Midnight Commanderu), napsaný v **Rustu**. Poběží na **Linuxu, Windows a macOS** jako nativní aplikace a vykresluje se přes **GPU** (wgpu). Renderer je inspirovaný projektem uwterm.
 
-> Stav: plán, implementace zatím nezačala.
+> Stav: terminálová verze, fáze 1–4 hotové (podrobně v části „Stav“ níže).
 
 ---
 
@@ -384,9 +384,24 @@ Hotovo (crates `nearmc-core`, `nearmc-vfs`, `nearmc-ui`, `nearmc-app`, `nearmc-t
 - **Fuzzy historie `Alt+F8`** přes `nucleo-matcher`: menu umí režim filtrování, nejlepší shody nahoře, šířka okna se při psaní nemění.
 - **Zatím chybí:** fish a PowerShell (fish není ve vývojovém prostředí, pwsh patří k Windows), trvalý shell na Windows (ConPTY), uložení historie příkazů mezi spuštěními, vnořené shelly (`bash` uvnitř, `ssh`) hook nemají, takže z nich `Ctrl+O` nevrací. Musí se nejdřív ukončit, stejně jako v MC.
 
+**Fáze 4 (Souborové operace) – hotovo v TUI (v0.4.0):**
+- **Operační engine** v `nearmc-vfs/src/ops/`: rozhraní `Ui` (průběh, dotaz na konflikt, dotaz po chybě) a `Control` (zrušení, pauza). Engine neví nic o vykreslování. Aplikace ho pouští ve vlákně a otázky předává přes kanály. Odpověď, která nepřijde (aplikace končí), znamená Zrušit.
+- **Kopie:** nový soubor přes `create_new`, přepis přes dočasné jméno a `rename`, takže přerušení nezanechá poloviční cíl. Data:
+  - Linux: `FICLONE` (reflink), pak `SEEK_DATA`/`SEEK_HOLE` (řídké soubory) s `copy_file_range` po 4 MiB, jinak `read`/`write` po 1 MiB;
+  - macOS: `fclonefileat`;
+  - Windows a jinde: proudová kopie po blocích s průběhem. `CopyFileEx` by potřeboval `unsafe` FFI, takže zatím ne.
+- **Metadata** (best effort, tiše): `lchown` (jinak aspoň skupina), xattr včetně ACL a SELinuxu, práva, časy s `utimensat` bez sledování symlinků. Windows: časy a „jen pro čtení“. Pevné odkazy ve stromu přes mapu (dev, ino), cykly symlinků přes zásobník.
+- **Přesun:** `renameat2(RENAME_NOREPLACE)`, kde chybí, tak kontrola + `rename`. Napříč disky po souborech kopie + `fsync` + smazání. Adresáře se slučují, `remove_dir` jen prázdného. Změna jen velikosti písmen funguje i na Windows a macOS.
+- **Konflikty:** Přepsat, Přeskočit, Přejmenovat (`název (2).přípona`), Připojit, Přepsat starší, Zrušit, vždy s „Všem dalším“. **Chyby:** Opakovat, Přeskočit, Přeskočit vše, Zrušit a náhradní řešení (koš → trvale, wipe pevného odkazu → jen smazat).
+- **Mazání:** koš (crate `trash`), trvale (po položkách, s průběhem), wipe (nuly, `fsync`, zkrácení, náhodné jméno, smazání; soubory s dalšími pevnými odkazy odmítne). Dialog upozorní, že na SSD a copy-on-write discích přepsání nemusí zasáhnout všechny kopie.
+- **Dialogy:** nový widget `Form` v `nearmc-ui` (texty, vstupy s historií, třístavové checkboxy, přepínače, řádky widgetů, oddělovače napojené na rámeček, tlačítka s `{ výchozím }`, zalamování). Horké klávesy `&` platí bez Alt, mimo vstupní pole.
+- **Úlohy:** víc operací naráz, okno průběhu se ukáže po 300 ms, `P` pauza, `N` na pozadí (ukazatel v příkazové řádce, `F12`), `Esc` se zeptá a mezitím operaci pozastaví. `F10` s běžící operací se zeptá, operace zruší a počká, až po sobě uklidí.
+- `Shift+F5`, `Shift+F6`, `Shift+F4`, `Alt+F6`, `Ctrl+A` (rozdílné hodnoty u více položek jako `[?]`, mění se jen změněné bity), `Alt+Del`, `F3` na adresáři.
+- CI: Linux (fmt, clippy, testy) a matice Windows + macOS (clippy, testy). Testů je 22 pro engine a 22 v aplikaci, včetně konfliktů, chyb, pauzy a přerušení.
+
 Z fáze 2 zbývá jen to, co terminál neumí: KeyBar podle držených modifikátorů a drag & drop přijdou s GPU frontendem.
 
-Zbývá z fází 1, 3 a 4: dialogy konfliktů a chyb, zachování vlastníka a xattr, persistentní shell v PTY, asociace souborů, CI matice.
+Zbývá z fází 1, 3 a 4: trvalý shell na Windows (ConPTY), fish a PowerShell, `CopyFileEx` s průběhem na Windows.
 
 ### Fáze 0: Research a technický PoC (≈2 týdny), rozhodne se go/no-go
 - Prostudovat FAR3 (nápovědu jako specifikaci, `far/` zdrojáky) a sepsat `docs/keymap.md` s platformovými poznámkami.

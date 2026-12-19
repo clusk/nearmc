@@ -11,7 +11,7 @@ use crate::theme::Theme;
 /// Draws the box of a dialog centered in `screen` and returns the content
 /// area inside its frame. FAR style: a padded background with the frame
 /// inset, and a shadow.
-fn dialog_box(
+pub(crate) fn dialog_box(
     buf: &mut Buffer,
     screen: Rect,
     width: u16,
@@ -376,27 +376,81 @@ impl Menu {
 #[derive(Clone, Debug, Default)]
 pub struct ProgressView {
     pub title: String,
-    pub current: String,
-    pub fraction: f64,
-    pub detail: String,
+    /// What is done to what ("Kopíruji", the source, "do", the target).
+    pub lines: Vec<String>,
+    /// The current file, when it is worth its own bar.
+    pub file: Option<f64>,
+    /// Counts between the bars ("12 / 340 položek · 1,2 G / 4,5 G").
+    pub summary: String,
+    pub total: f64,
+    /// Speed, time left, time spent.
+    pub status: String,
+    pub paused: bool,
+    /// Focused button: pause, background, cancel.
+    pub focus: usize,
 }
 
 impl ProgressView {
+    /// Labels of the buttons, with hot keys.
+    #[must_use]
+    pub const fn buttons(&self) -> [&'static str; 3] {
+        [if self.paused { "&Pokračovat" } else { "&Pauza" }, "&Na pozadí", "&Zrušit"]
+    }
+
     pub fn render(&self, buf: &mut Buffer, screen: Rect, theme: &Theme) {
         let c = &theme.colors;
-        let width = screen.width.saturating_sub(8).min(70);
-        let inner = dialog_box(buf, screen, width, 9, &self.title, theme, false);
+        let width = screen.width.saturating_sub(8).min(78);
+        let rows = self.lines.len() + usize::from(self.file.is_some()) + 5;
+        let height = u16::try_from(rows + 4).unwrap_or(u16::MAX);
+        let inner = dialog_box(buf, screen, width, height, &self.title, theme, false);
         let style = Theme::style(c.dialog_fg, c.dialog_bg);
+        let dim = Theme::style(c.header, c.dialog_bg);
         let w = usize::from(inner.width);
-        draw::text(buf, inner.x, inner.y, &draw::fit_left(&self.current, w, '…'), inner.width, style);
-        let cells = f64::from(inner.width);
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped to the bar width")]
-        let filled = ((self.fraction.clamp(0.0, 1.0) * cells).round() as usize).min(w);
-        let bar: String = "█".repeat(filled) + &"░".repeat(w - filled);
-        draw::text(buf, inner.x, inner.y + 2, &bar, inner.width, Theme::style(c.dialog_title, c.dialog_bg));
-        draw::text(buf, inner.x, inner.y + 3, &draw::center(&self.detail, w), inner.width, style);
-        let hint = "Esc přerušit";
-        draw::text(buf, inner.x, inner.y + 4, &draw::center(hint, w), inner.width, Theme::style(c.header, c.dialog_bg));
+        let mut y = inner.y;
+        for line in &self.lines {
+            draw::text(buf, inner.x, y, &draw::fit_left(line, w, '…'), inner.width, style);
+            y += 1;
+        }
+        let bar = |buf: &mut Buffer, y: u16, fraction: f64| {
+            let fraction = fraction.clamp(0.0, 1.0);
+            let cells = w.saturating_sub(7);
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                clippy::cast_precision_loss,
+                reason = "clamped to the bar width"
+            )]
+            let filled = ((fraction * cells as f64).round() as usize).min(cells);
+            let text = "█".repeat(filled) + &"░".repeat(cells - filled);
+            draw::text(buf, inner.x, y, &text, inner.width, Theme::style(c.dialog_title, c.dialog_bg));
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a percentage")]
+            let percent = format!("{:>5} %", (fraction * 100.0).floor() as u32);
+            let x = inner.x + u16::try_from(cells).unwrap_or(0);
+            draw::text(buf, x, y, &percent, 7, style);
+        };
+        if let Some(file) = self.file {
+            bar(buf, y, file);
+            y += 1;
+        }
+        draw::text(buf, inner.x, y, &draw::center(&self.summary, w), inner.width, style);
+        bar(buf, y + 1, self.total);
+        let status = if self.paused { format!("pozastaveno · {}", self.status) } else { self.status.clone() };
+        draw::text(buf, inner.x, y + 2, &draw::center(&status, w), inner.width, dim);
+        let labels = self.buttons();
+        let widths: Vec<u16> =
+            labels.iter().map(|l| u16::try_from(draw::width(&draw::strip_hotkey(l)) + 4).unwrap_or(0)).collect();
+        let total: u16 = widths.iter().sum::<u16>() + 2;
+        let mut x = inner.x + inner.width.saturating_sub(total) / 2;
+        let y = y + 4;
+        for (i, (label, bw)) in labels.iter().zip(&widths).enumerate() {
+            let focused = i == self.focus;
+            let style = if focused { Theme::bold(c.focus_fg, c.focus_bg) } else { style };
+            let hot = if focused { style } else { Theme::bold(c.dialog_title, c.dialog_bg) };
+            let used = draw::text(buf, x, y, "[ ", *bw, style);
+            let used = used + draw::label(buf, x + used, y, label, bw.saturating_sub(used), style, hot);
+            draw::text(buf, x + used, y, " ]", bw.saturating_sub(used), style);
+            x += bw + 1;
+        }
     }
 }
 

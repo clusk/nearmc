@@ -8,6 +8,7 @@
 pub mod dialog;
 pub mod draw;
 pub mod field;
+pub mod form;
 pub mod panel;
 pub mod theme;
 
@@ -15,4 +16,5 @@ pub use ratatui_core::buffer::Buffer;
 pub use ratatui_core::layout::Rect;
 
 pub use field::TextField;
+pub use form::{Check, Form};
 pub use theme::{Highlight, IconSet, LineStyle, PaletteKind, Theme};

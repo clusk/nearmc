@@ -1,7 +1,7 @@
 //! State of one file panel: listing, cursor, scroll, selection and the
 //! quick-search lookup.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
@@ -45,6 +45,8 @@ pub struct Panel {
     pub loading: bool,
     /// Rows per column of the list, set by the renderer (navigation needs it).
     pub page_rows: usize,
+    /// Measured directory sizes (F3), kept while the panel stays here.
+    dir_sizes: HashMap<OsString, u64>,
 }
 
 impl Panel {
@@ -66,6 +68,7 @@ impl Panel {
             history: Vec::new(),
             loading: false,
             page_rows: 20,
+            dir_sizes: HashMap::new(),
         }
     }
 
@@ -101,6 +104,7 @@ impl Panel {
         if !same_dir {
             // Nothing of the old listing carries over to another directory.
             self.selection.clear();
+            self.dir_sizes.clear();
             self.entries.clear();
             self.cursor = 0;
             self.top = 0;
@@ -125,6 +129,10 @@ impl Panel {
             // Directories stay visible so one can still navigate.
             .filter(|e| e.is_dir_like() || self.filter_set.matches(&e.display))
             .cloned()
+            .map(|mut e| {
+                e.dir_size = self.dir_sizes.get(&e.name).copied();
+                e
+            })
             .collect();
         if self.path.parent().is_some() {
             entries.push(Entry::parent());
@@ -140,6 +148,12 @@ impl Panel {
             .and_then(|name| self.entries.iter().position(|e| e.name == name))
             .unwrap_or_else(|| old_cursor.min(self.entries.len().saturating_sub(1)));
         self.clamp();
+    }
+
+    /// Remembers measured sizes of directories in this panel (by name).
+    pub fn set_dir_sizes(&mut self, sizes: impl IntoIterator<Item = (OsString, u64)>) {
+        self.dir_sizes.extend(sizes);
+        self.rebuild(None);
     }
 
     /// Ctrl+F3…F7: the same key again reverses the order.
@@ -315,6 +329,7 @@ impl Panel {
         entries.fold(Totals::default(), |mut t, e| {
             if e.is_dir_like() {
                 t.dirs += 1;
+                t.bytes += e.dir_size.unwrap_or(0);
             } else {
                 t.files += 1;
                 t.bytes += e.size;

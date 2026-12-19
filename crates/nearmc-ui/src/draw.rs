@@ -32,6 +32,61 @@ pub fn text(buf: &mut Buffer, x: u16, y: u16, text: &str, max: u16, style: Style
     end.saturating_sub(x)
 }
 
+/// A label without its `&` hot-key marker (`&&` is a literal `&`).
+#[must_use]
+pub fn strip_hotkey(label: &str) -> String {
+    let mut out = String::with_capacity(label.len());
+    let mut chars = label.chars();
+    while let Some(c) = chars.next() {
+        match (c, chars.clone().next()) {
+            ('&', Some('&')) => {
+                out.push('&');
+                chars.next();
+            }
+            ('&', _) => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// The hot key of a label: the character after its `&`, lowercase.
+#[must_use]
+pub fn hotkey(label: &str) -> Option<char> {
+    let mut chars = label.chars();
+    while let Some(c) = chars.next() {
+        if c == '&' {
+            match chars.next() {
+                Some('&') => {}
+                next => return next.and_then(|n| n.to_lowercase().next()),
+            }
+        }
+    }
+    None
+}
+
+/// A label with its hot key in `hot`. Returns the cells used.
+pub fn label(buf: &mut Buffer, x: u16, y: u16, label: &str, max: u16, style: Style, hot: Style) -> u16 {
+    let mut used = 0;
+    let mut chars = label.chars();
+    let mut hot_next = false;
+    while let Some(c) = chars.next() {
+        if c == '&' && !hot_next {
+            if chars.clone().next() == Some('&') {
+                chars.next();
+            } else {
+                hot_next = true;
+                continue;
+            }
+        }
+        let style = if hot_next { hot } else { style };
+        hot_next = false;
+        let mut tmp = [0; 4];
+        used += text(buf, x + used, y, c.encode_utf8(&mut tmp), max.saturating_sub(used), style);
+    }
+    used
+}
+
 /// Fills `area` with spaces in `style`.
 pub fn fill(buf: &mut Buffer, area: Rect, style: Style) {
     let area = area.intersection(buf.area);

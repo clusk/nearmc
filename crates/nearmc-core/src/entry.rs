@@ -43,6 +43,8 @@ pub struct Entry {
     pub group: Option<Arc<str>>,
     pub nlink: u64,
     pub link_target: Option<PathBuf>,
+    /// Size of everything in a directory, once measured (F3).
+    pub dir_size: Option<u64>,
 }
 
 impl Entry {
@@ -66,6 +68,7 @@ impl Entry {
             group: None,
             nlink: 1,
             link_target: None,
+            dir_size: None,
         }
     }
 

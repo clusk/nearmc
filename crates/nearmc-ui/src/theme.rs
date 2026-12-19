@@ -159,6 +159,8 @@ pub struct Lines {
     /// Where a column separator meets the divider.
     pub divider_join: char,
     pub dialog: Frame,
+    /// Ends of a separator line inside a dialog (where it meets the frame).
+    pub dialog_split: (char, char),
     /// Gutter mark of a selected entry.
     pub selected_mark: char,
     /// Marks a cut-off name (FAR uses `}`).
@@ -179,6 +181,7 @@ impl Lines {
                 divider_right: '┤',
                 divider_join: '─',
                 dialog: ROUNDED,
+                dialog_split: ('├', '┤'),
                 selected_mark: '▌',
                 truncation: '…',
             },
@@ -191,6 +194,7 @@ impl Lines {
                 divider_right: ' ',
                 divider_join: '─',
                 dialog: ROUNDED,
+                dialog_split: ('├', '┤'),
                 selected_mark: '▌',
                 truncation: '…',
             },
@@ -203,6 +207,7 @@ impl Lines {
                 divider_right: '┨',
                 divider_join: '┴',
                 dialog: Frame::uniform(['┏', '┓', '┗', '┛'], '━', '┃'),
+                dialog_split: ('┠', '┨'),
                 selected_mark: '▌',
                 truncation: '…',
             },
@@ -224,6 +229,7 @@ impl Lines {
                 divider_right: '▏',
                 divider_join: '─',
                 dialog: ROUNDED,
+                dialog_split: ('├', '┤'),
                 selected_mark: '▌',
                 truncation: '…',
             },
@@ -236,6 +242,7 @@ impl Lines {
                 divider_right: '╢',
                 divider_join: '┴',
                 dialog: Frame::uniform(['╔', '╗', '╚', '╝'], '═', '║'),
+                dialog_split: ('╟', '╢'),
                 selected_mark: ' ',
                 truncation: '}',
             },
@@ -613,13 +620,15 @@ impl Theme {
     }
 
     #[must_use]
+    /// A complete cell style: it also clears bold and the like left by
+    /// what was drawn below (a dialog over selected files).
     pub fn style(fg: Color, bg: Color) -> Style {
-        Style::new().fg(fg).bg(bg)
+        Style::new().fg(fg).bg(bg).remove_modifier(Modifier::all())
     }
 
     #[must_use]
     pub fn bold(fg: Color, bg: Color) -> Style {
-        Style::new().fg(fg).bg(bg).add_modifier(Modifier::BOLD)
+        Self::style(fg, bg).add_modifier(Modifier::BOLD)
     }
 }
 

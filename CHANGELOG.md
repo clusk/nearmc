@@ -5,6 +5,51 @@ verze se řídí [sémantickým verzováním](https://semver.org/lang/cs/).
 
 ## [Nevydáno]
 
+## [0.4.0] – 2026-12-19
+
+Fáze 4: souborové operace.
+
+### Přidáno
+- **Dialogy ve stylu FARu:** vstupní pole s historií (`Ctrl+↓`), zaškrtávací
+  pole (i třístavová), přepínače, tlačítka, `Tab` mezi prvky,
+  zvýrazněná písmena jako horké klávesy.
+- **Okno průběhu:** aktuální soubor i celek, počty a velikosti, rychlost,
+  zbývající čas. Operaci jde pozastavit (`P`), poslat na pozadí (`N`)
+  a přerušit (`Esc`, mezitím čeká). Rychlé operace okno vůbec neukážou.
+- Operace na pozadí jsou vidět vpravo v příkazové řádce, `F12` je vrátí.
+  `F10` se při běžící operaci zeptá a operaci před koncem čistě přeruší.
+- **Kopírování a přesun (`F5`, `F6`)** s volbou, co dělat s existujícím
+  cílem: ptát se, přepsat, přeskočit, přepsat starší, přejmenovat, připojit.
+  Volby si dialog pamatuje, cíle mají historii. Lomítko na konci cíle
+  znamená „do adresáře“.
+- **Dotaz na existující cíl** s velikostmi a daty obou souborů a volbou
+  „Všem dalším“. Přejmenování nabídne volné jméno `název (2).přípona`.
+- **Dialog chyby:** Opakovat, Přeskočit, Přeskočit vše, Zrušit a podle
+  situace i náhradní řešení (koš nejde → smazat trvale).
+- Kopie zachová práva, vlastníka (když to jde), časy a rozšířené atributy
+  (ACL, SELinux). Řídké soubory zůstanou řídké, pevné odkazy ve stromu
+  zůstanou pevnými odkazy, symbolické odkazy se kopírují jako odkazy
+  (nebo jejich obsah, když se zaškrtne). Na btrfs a XFS se použije reflink,
+  na macOS `clonefile`.
+- `Shift+F5` kopie a `Shift+F6` přejmenování položky pod kurzorem,
+  `Shift+F4` nový soubor v editoru.
+- `Alt+F6` odkaz: symbolický, symbolický relativní, pevný.
+- `Ctrl+A` atributy: práva `rwx`, setuid, setgid, sticky, i pro více
+  položek naráz (rozdílné hodnoty jako `[?]`) a rekurzivně. Mění se jen to,
+  na co uživatel sáhl. Na Windows jen „jen pro čtení“.
+- `Alt+Del` přepíše soubory nulami a smaže je, včetně názvů.
+- `F3` na adresáři spočítá jeho velikost (i velikost označených adresářů)
+  a ukáže ji v panelu.
+- CI testuje i na Windows a macOS.
+
+### Změněno
+- Přesun v rámci jednoho disku je jen přejmenování. Napříč disky se každý
+  soubor nejdřív zkopíruje, zapíše na disk a teprve pak se zdroj smaže.
+  Adresáře se slučují, zdrojový adresář zmizí, jen když je prázdný.
+- Přepisovaný soubor se zapíše vedle pod dočasným jménem a teprve pak
+  nahradí původní, takže přerušení nikdy nezanechá poloviční cíl.
+- Chybové hlášky jsou česky (nedostatečná oprávnění, plný disk…).
+
 ## [0.3.0] – 2026-12-19
 
 Fáze 3: příkazová řádka a shell.
@@ -71,7 +116,8 @@ První funkční prototyp v terminálu.
 - Menu umístění s disky (ve WSL `C:`, `D:`…), historie adresářů, myš.
 - Pět stylů čar a tři palety, nápověda `F1`, uložení nastavení.
 
-[Nevydáno]: https://github.com/clusk/nearmc/compare/v0.3.0...HEAD
+[Nevydáno]: https://github.com/clusk/nearmc/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/clusk/nearmc/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/clusk/nearmc/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/clusk/nearmc/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/clusk/nearmc/releases/tag/v0.1.0

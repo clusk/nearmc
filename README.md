@@ -39,11 +39,21 @@ stylu lynx: `→` vstoupí do adresáře, `←` vrátí o úroveň výš.
 **Výběr a operace se soubory**
 - Výběr: `Ins`, `Shift+šipky`, `+` a `-` podle masky, `*` obrátí výběr.
   Ve spodním rámečku je součet vybraného.
-- **`F5` kopírovat, `F6` přesunout** na pozadí s ukazatelem průběhu
-  a možností přerušit. Nic se nepřepisuje. Při přesunu se zdroj smaže až po
-  bezchybném dokončení kopie.
-- `Shift+F6` přejmenovat, `F7` nový adresář (umí i `a/b/c`),
-  `F8` přesunout do koše, `Shift+Del` smazat trvale.
+- **`F5` kopírovat, `F6` přesunout** s oknem průběhu: aktuální soubor
+  i celek, rychlost a zbývající čas. Operaci jde pozastavit, poslat na pozadí
+  (`F12` ji vrátí) a přerušit.
+- **Existující cíl:** zeptat se, přepsat, přeskočit, přepsat starší,
+  přejmenovat na `název (2)`, připojit, vždy i „všem dalším“. Při chybě
+  Opakovat, Přeskočit, Přeskočit vše nebo Zrušit.
+- Kopie zachová práva, vlastníka, časy, rozšířené atributy, řídké soubory
+  a pevné odkazy. Na btrfs a XFS kopíruje přes reflink, na macOS přes
+  `clonefile`. Přerušená kopie nezanechá poloviční soubor a při přesunu
+  se zdroj smaže až po zapsání kopie na disk.
+- `Shift+F5`/`Shift+F6` kopie a přejmenování položky pod kurzorem,
+  `Shift+F4` nový soubor, `F7` nový adresář (umí i `a/b/c`),
+  `Alt+F6` symbolický nebo pevný odkaz, `Ctrl+A` práva.
+- `F8` do koše, `Shift+Del` trvale, `Alt+Del` přepsat nulami a smazat.
+- `F3` na adresáři spočítá jeho velikost.
 - `F3` a `F4` otevřou soubor v `$PAGER` a `$EDITOR`. `Enter` otevře soubor
   výchozí aplikací, ve WSL aplikací z Windows.
 - **Asociace souborů:** pro masky jako `*.png` nebo `*.md` jde v configu
@@ -80,11 +90,13 @@ stylu lynx: `→` vstoupí do adresáře, `←` vrátí o úroveň výš.
 | ![Styl FAR klasik s modrou paletou](docs/img/far.png) | ![Světlá paleta, filtr a sloupce s příponou a vlastníkem](docs/img/light.png) |
 | FAR klasik: dvojité čáry, modrá paleta, střední režim se dvěma sloupci | Světlá paleta, tučné čáry, filtr `[*.md,*.toml…]`, režimy přípony a vlastníci |
 | ![Rychlé hledání Alt+písmeno](docs/img/quick-search.png) | ![Dialog kopírování](docs/img/copy.png) |
-| Rychlé hledání `Alt+písmeno`, minimalistický styl bez rámečků | Kopírování tří vybraných souborů do druhého panelu, okrajový styl |
+| Rychlé hledání `Alt+písmeno`, minimalistický styl bez rámečků | `F5`: kopírování tří vybraných fotek, volba pro existující cíle a zachování atributů |
 | ![Menu umístění s oblíbenými adresáři](docs/img/locations.png) | ![Fuzzy hledání v historii příkazů](docs/img/history.png) |
 | `Alt+F1`: disky a oblíbené adresáře s klávesami 1–9 | `Alt+F8`: historie příkazů, `crg` najde oba příkazy s cargem |
-| ![Trvalý shell za Ctrl+O](docs/img/shell.png) | |
-| `Ctrl+O`: trvalý shell; alias a proměnná z dřívějších příkazů pořád platí, po `cd src` přejde panel za shellem | |
+| ![Trvalý shell za Ctrl+O](docs/img/shell.png) | ![Okno průběhu kopírování](docs/img/progress.png) |
+| `Ctrl+O`: trvalý shell; alias a proměnná z dřívějších příkazů pořád platí, po `cd src` přejde panel za shellem | Průběh velké kopie: soubor i celek, rychlost a zbývající čas, pauza a běh na pozadí; FAR klasik |
+| ![Dotaz na existující cíl](docs/img/conflict.png) | |
+| Cíl už existuje: velikosti a data obou verzí, volba pro všechny další soubory; světlá paleta | |
 
 ## Instalace
 
@@ -174,9 +186,9 @@ edit = "code %f"                      # nebo výchozí chování
 - [x] **Fáze 3:** příkazová řádka a shell: trvalý shell za `Ctrl+O`,
       synchronizace adresáře mezi shellem a panelem, interaktivní programy,
       fuzzy historie, asociace souborů (v0.3.0)
-- [ ] **Fáze 4:** souborové operace naplno: dialogy konfliktů a chyb
-      („pro všechny“), zachování vlastníka, časů a xattr, řídké soubory,
-      rychlá kopie (reflink), pauza a odhad času
+- [x] **Fáze 4:** souborové operace naplno: dialogy konfliktů a chyb
+      („všem dalším“), zachování vlastníka, časů a xattr, řídké soubory,
+      rychlá kopie (reflink), pauza, běh na pozadí, odkazy, atributy (v0.4.0)
 - [ ] **Fáze 5:** interní prohlížeč (text, hex, kódování, velké soubory),
       rychlý náhled, info panel, strom
 - [ ] **Fáze 6:** hledání souborů `Alt+F7`, porovnání adresářů, uživatelské menu

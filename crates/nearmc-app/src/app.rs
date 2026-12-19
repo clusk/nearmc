@@ -2,20 +2,22 @@
 //! work. Frontend independent: it takes [`Key`]/[`Mouse`] events, draws into
 //! a [`Buffer`] and asks the frontend for what only it can do ([`Request`]).
 
+use std::collections::VecDeque;
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use nearmc_core::format::{self, plural};
 use nearmc_core::{Entry, MaskSet, Panel, SortKey, ViewSpec};
 use nearmc_ui::dialog::{self, ConfirmDialog, InputDialog, Menu, MenuItem, ProgressView, TextView};
 use nearmc_ui::panel::{self as panel_ui, Geometry};
-use nearmc_ui::{Buffer, IconSet, LineStyle, PaletteKind, Rect, TextField, Theme, draw};
-use nearmc_vfs::{DirWatcher, LocalFs, Vfs, mounts, ops};
+use nearmc_ui::{Buffer, Check, Form, IconSet, LineStyle, PaletteKind, Rect, TextField, Theme, draw};
+use nearmc_vfs::ops::{self, Answer, Conflict, Control, DeleteMode, ErrorChoice, Failure, Resolution};
+use nearmc_vfs::{DirWatcher, LocalFs, Vfs, mounts};
 
 use crate::config::{Association, Config, PanelConfig};
 use crate::help;
@@ -73,17 +75,287 @@ const REFRESH_MAX_DELAY: Duration = Duration::from_millis(1000);
 const KEY_LABELS: [&str; 10] =
     ["Pomoc", "", "Zobraz", "Uprav", "Kopír.", "Přesun", "NovSl", "Smazat", "Nastav", "Konec"];
 
+/// A progress window appears only for operations that take longer.
+const PROGRESS_DELAY: Duration = Duration::from_millis(300);
+
+/// Answers for "the target exists" in the copy dialog, in its order.
+const EXISTING: [ops::Existing; 6] = [
+    ops::Existing::Ask,
+    ops::Existing::Overwrite,
+    ops::Existing::Skip,
+    ops::Existing::OverwriteOlder,
+    ops::Existing::Rename,
+    ops::Existing::Append,
+];
+
 enum InputPurpose {
     Mkdir,
-    Rename(PathBuf),
-    Copy { sources: Vec<PathBuf>, move_items: bool, side: usize },
     Select(bool),
     Filter(usize),
+    /// Shift+F4: a new file for the editor.
+    NewFile,
+    /// The name for "rename" in a conflict.
+    ConflictRename {
+        id: u64,
+        conflict: Conflict,
+        reply: Sender<Answer>,
+    },
 }
 
 enum ConfirmPurpose {
     Info,
-    Delete { paths: Vec<PathBuf>, to_trash: bool, side: usize },
+    Delete {
+        paths: Vec<PathBuf>,
+        mode: DeleteMode,
+        side: usize,
+    },
+    /// Cancel a running job? It is paused meanwhile; `resume` when it was
+    /// not paused before.
+    CancelJob {
+        id: u64,
+        resume: bool,
+    },
+    /// Quit although jobs are running?
+    Quit,
+}
+
+enum FormPurpose {
+    /// F5, F6, Shift+F5, Shift+F6.
+    Transfer {
+        sources: Vec<PathBuf>,
+        mode: ops::Mode,
+        side: usize,
+        title: &'static str,
+    },
+    Conflict {
+        id: u64,
+        conflict: Conflict,
+        reply: Sender<Answer>,
+    },
+    Failure {
+        reply: Sender<ErrorChoice>,
+        alternative: bool,
+    },
+    /// Alt+F6.
+    Link {
+        sources: Vec<PathBuf>,
+        side: usize,
+    },
+    /// Ctrl+A: the bits and their check-box states when the form opened.
+    Attributes {
+        paths: Vec<PathBuf>,
+        side: usize,
+        initial: Vec<(u32, Check)>,
+    },
+}
+
+/// Permission bits in the attributes dialog, with their form keys.
+#[cfg(unix)]
+const MODE_BITS: &[(u32, &str)] = &[
+    (0o400, "ur"),
+    (0o200, "uw"),
+    (0o100, "ux"),
+    (0o040, "gr"),
+    (0o020, "gw"),
+    (0o010, "gx"),
+    (0o004, "or"),
+    (0o002, "ow"),
+    (0o001, "ox"),
+    (0o4000, "suid"),
+    (0o2000, "sgid"),
+    (0o1000, "sticky"),
+];
+/// Elsewhere a file is only writable or read-only.
+#[cfg(not(unix))]
+const MODE_BITS: &[(u32, &str)] = &[(0o222, "write")];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum JobKind {
+    Copy,
+    Move,
+    Delete(DeleteMode),
+    Link,
+    Chmod,
+    Sizes,
+}
+
+/// A running operation.
+struct Job {
+    id: u64,
+    kind: JobKind,
+    title: String,
+    control: Arc<Control>,
+    progress: ops::Progress,
+    side: usize,
+    /// Where the cursor goes when it is done (the new name after a rename).
+    focus: Option<OsString>,
+    started: Instant,
+    /// When the progress window appears if it still runs (`None`: shown,
+    /// or sent to the background).
+    show_at: Option<Instant>,
+    paused_since: Option<Instant>,
+    paused_total: Duration,
+    /// (time, bytes done) over the last seconds, for the speed.
+    samples: VecDeque<(Instant, u64)>,
+}
+
+impl Job {
+    fn record(&mut self, progress: ops::Progress) {
+        let now = Instant::now();
+        self.samples.push_back((now, progress.done_bytes));
+        while self.samples.len() > 2 && self.samples.front().is_some_and(|&(t, _)| now - t > Duration::from_secs(5)) {
+            self.samples.pop_front();
+        }
+        self.progress = progress;
+    }
+
+    fn set_paused(&mut self, paused: bool) {
+        if paused == self.control.is_paused() {
+            return;
+        }
+        self.control.set_paused(paused);
+        if paused {
+            self.paused_since = Some(Instant::now());
+        } else if let Some(since) = self.paused_since.take() {
+            self.paused_total += since.elapsed();
+            self.samples.clear();
+        }
+    }
+
+    /// Time spent working (pauses left out).
+    fn running(&self) -> Duration {
+        let paused = self.paused_total + self.paused_since.map_or(Duration::ZERO, |t| t.elapsed());
+        self.started.elapsed().saturating_sub(paused)
+    }
+
+    /// Bytes per second over the last seconds.
+    #[allow(clippy::cast_precision_loss, reason = "a speed estimate")]
+    fn speed(&self) -> Option<f64> {
+        let (&(t0, b0), &(t1, b1)) = (self.samples.front()?, self.samples.back()?);
+        let seconds = (t1 - t0).as_secs_f64();
+        (seconds >= 0.5 && b1 >= b0).then(|| (b1 - b0) as f64 / seconds)
+    }
+
+    #[allow(clippy::cast_precision_loss, reason = "a progress fraction")]
+    fn fraction(&self) -> f64 {
+        let p = &self.progress;
+        if p.total_bytes > 0 {
+            p.done_bytes as f64 / p.total_bytes as f64
+        } else if p.total_items > 0 {
+            p.done_items as f64 / p.total_items as f64
+        } else {
+            0.0
+        }
+    }
+
+    fn view(&self, focus: usize) -> ProgressView {
+        let p = &self.progress;
+        let verb = match self.kind {
+            JobKind::Copy => "Kopíruji",
+            JobKind::Move => "Přesouvám",
+            JobKind::Delete(DeleteMode::Trash) => "Přesouvám do koše",
+            JobKind::Delete(DeleteMode::Permanent) => "Mažu",
+            JobKind::Delete(DeleteMode::Wipe) => "Přepisuji a mažu",
+            JobKind::Link => "Vytvářím odkaz",
+            JobKind::Chmod => "Měním práva",
+            JobKind::Sizes => "Počítám velikost",
+        };
+        let mut lines = vec![verb.to_string(), p.current.to_string_lossy().into_owned()];
+        if let Some(target) = &p.target {
+            lines.push("do".to_string());
+            lines.push(target.to_string_lossy().into_owned());
+        }
+        let with_file = matches!(self.kind, JobKind::Copy | JobKind::Move | JobKind::Delete(DeleteMode::Wipe));
+        #[allow(clippy::cast_precision_loss, reason = "a progress fraction")]
+        let file = with_file.then(|| if p.file_total > 0 { p.file_done as f64 / p.file_total as f64 } else { 0.0 });
+        let summary = if self.kind == JobKind::Sizes {
+            let files = usize::try_from(p.done_items).unwrap_or(usize::MAX);
+            format!("{files} {} · {}", plural(files, "soubor", "soubory", "souborů"), format::size_short(p.done_bytes))
+        } else {
+            let items = usize::try_from(p.total_items).unwrap_or(usize::MAX);
+            let mut text =
+                format!("{} / {} {}", p.done_items, p.total_items, plural(items, "položka", "položky", "položek"));
+            if p.total_bytes > 0 {
+                let _ = write!(text, " · {} / {}", format::size_short(p.done_bytes), format::size_short(p.total_bytes));
+            }
+            text
+        };
+        let mut status = Vec::new();
+        let paused = self.control.is_paused();
+        if let Some(speed) = self.speed().filter(|_| p.total_bytes > 0 && !paused) {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "rounded bytes")]
+            let per_second = speed.round() as u64;
+            status.push(format!("{}/s", format::size_short(per_second)));
+            if speed > 0.0 {
+                #[allow(clippy::cast_precision_loss, reason = "an estimate")]
+                let left = p.total_bytes.saturating_sub(p.done_bytes) as f64 / speed;
+                status.push(format!("zbývá {}", clock(Duration::from_secs_f64(left.min(1e7)))));
+            }
+        }
+        status.push(format!("uplynulo {}", clock(self.running())));
+        ProgressView {
+            title: self.title.clone(),
+            lines,
+            file,
+            summary,
+            total: self.fraction(),
+            status: status.join(" · "),
+            paused,
+            focus,
+        }
+    }
+}
+
+/// `m:ss` or `h:mm:ss`.
+fn clock(duration: Duration) -> String {
+    let secs = duration.as_secs();
+    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
+}
+
+/// How an operation's worker thread reaches the app.
+struct Worker {
+    id: u64,
+    tx: Sender<Bg>,
+    waker: Option<Waker>,
+    last: Option<Instant>,
+}
+
+impl Worker {
+    fn send(&self, event: Bg) {
+        let _ = self.tx.send(event);
+        App::wake(self.waker.as_ref());
+    }
+}
+
+impl ops::Ui for Worker {
+    fn progress(&mut self, progress: &ops::Progress) {
+        if self.last.is_none_or(|t| t.elapsed() >= Duration::from_millis(50)) {
+            self.last = Some(Instant::now());
+            self.send(Bg::Progress { id: self.id, progress: progress.clone() });
+        }
+    }
+
+    fn conflict(&mut self, conflict: &Conflict) -> Answer {
+        let (reply, answer) = mpsc::channel();
+        self.send(Bg::Conflict { id: self.id, conflict: conflict.clone(), reply });
+        // No answer (the app is gone): stop.
+        answer.recv().unwrap_or(Answer { resolution: Resolution::Cancel, for_all: false })
+    }
+
+    fn error(&mut self, failure: &Failure) -> ErrorChoice {
+        let (reply, answer) = mpsc::channel();
+        self.send(Bg::Failure { failure: failure.clone(), reply });
+        answer.recv().unwrap_or(ErrorChoice::Cancel)
+    }
+}
+
+/// Choices of the copy dialog, remembered for the next time.
+#[derive(Clone, Copy)]
+struct TransferDefaults {
+    existing: usize,
+    preserve: bool,
+    follow: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -108,6 +380,8 @@ enum MenuPurpose {
     },
     DirHistory(Vec<PathBuf>),
     CommandHistory(Vec<String>),
+    /// F12: running jobs.
+    Jobs(Vec<u64>),
     Options(Vec<OptionItem>),
     Styles,
     Palettes,
@@ -120,7 +394,12 @@ enum Layer {
     Input(InputDialog, InputPurpose),
     Confirm(ConfirmDialog, ConfirmPurpose),
     Menu(Menu, MenuPurpose),
-    Progress(ProgressView),
+    Form(Form, FormPurpose),
+    /// The progress window of a job; `focus` is its focused button.
+    Progress {
+        id: u64,
+        focus: usize,
+    },
     Text(TextView),
 }
 
@@ -136,11 +415,24 @@ enum Bg {
     },
     /// Something changed in or of this directory.
     Changed(PathBuf),
-    Progress(ops::Progress),
+    Progress {
+        id: u64,
+        progress: ops::Progress,
+    },
+    /// A job asks what to do with an existing target.
+    Conflict {
+        id: u64,
+        conflict: Conflict,
+        reply: Sender<Answer>,
+    },
+    /// A job asks what to do after an error.
+    Failure {
+        failure: Failure,
+        reply: Sender<ErrorChoice>,
+    },
     Done {
+        id: u64,
         report: ops::Report,
-        title: String,
-        side: usize,
     },
 }
 
@@ -159,7 +451,12 @@ pub struct App {
     /// Latest listing request per panel; older results are dropped.
     seq: [u64; 2],
     vfs: Arc<dyn Vfs>,
-    job: Option<Arc<AtomicBool>>,
+    jobs: Vec<Job>,
+    next_job: u64,
+    transfer_defaults: TransferDefaults,
+    /// Targets typed in the copy and link dialogs (oldest first).
+    target_history: Vec<String>,
+    link_kind: usize,
     waker: Option<Waker>,
     home: Option<PathBuf>,
     user_host: String,
@@ -219,7 +516,11 @@ impl App {
             rx,
             seq: [0; 2],
             vfs: Arc::new(LocalFs),
-            job: None,
+            jobs: Vec::new(),
+            next_job: 0,
+            transfer_defaults: TransferDefaults { existing: 0, preserve: true, follow: false },
+            target_history: Vec::new(),
+            link_kind: 0,
             waker: options.waker,
             home: std::env::var_os("HOME").map(PathBuf::from),
             user_host: user_host(),
@@ -275,7 +576,7 @@ impl App {
     /// A background operation or listing is still running.
     #[must_use]
     pub fn busy(&self) -> bool {
-        self.job.is_some() || self.panels.iter().any(|p| p.loading)
+        !self.jobs.is_empty() || self.panels.iter().any(|p| p.loading)
     }
 
     // ---- background work -------------------------------------------------
@@ -338,13 +639,15 @@ impl App {
                 self.load_with(side, path, None, true);
             }
         }
-        changed
+        changed | self.show_due_jobs()
     }
 
     /// When the next pending refresh is due (for frontends that sleep).
     #[must_use]
     pub fn next_refresh(&self) -> Option<Instant> {
-        self.changed.iter().flatten().map(|&(first, last)| (last + REFRESH_QUIET).min(first + REFRESH_MAX_DELAY)).min()
+        let refresh =
+            self.changed.iter().flatten().map(|&(first, last)| (last + REFRESH_QUIET).min(first + REFRESH_MAX_DELAY));
+        refresh.chain(self.jobs.iter().filter_map(|j| j.show_at)).min()
     }
 
     /// A change on disk: refresh the panels showing that directory soon.
@@ -401,80 +704,213 @@ impl App {
                     }
                 }
             }
-            Bg::Progress(progress) => {
-                if let Some(Layer::Progress(view)) =
-                    self.layers.iter_mut().rev().find(|l| matches!(l, Layer::Progress(_)))
-                {
-                    #[allow(clippy::cast_precision_loss, reason = "a progress fraction")]
-                    let fraction = if progress.total_bytes > 0 {
-                        progress.done_bytes as f64 / progress.total_bytes as f64
-                    } else if progress.total_items > 0 {
-                        progress.done_items as f64 / progress.total_items as f64
-                    } else {
-                        0.0
-                    };
-                    view.fraction = fraction;
-                    view.current = progress.current.to_string_lossy().into_owned();
-                    view.detail = format!(
-                        "{} / {} položek · {} / {}",
-                        progress.done_items,
-                        progress.total_items,
-                        format::size_short(progress.done_bytes),
-                        format::size_short(progress.total_bytes)
-                    );
+            Bg::Progress { id, progress } => {
+                if let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) {
+                    job.record(progress);
                 }
             }
             Bg::Changed(path) => self.on_changed(&path),
-            Bg::Done { report, title, side } => {
-                self.job = None;
-                self.layers.retain(|l| !matches!(l, Layer::Progress(_)));
-                if report.errors.is_empty() && !report.cancelled {
-                    self.panels[side].selection.clear();
+            Bg::Conflict { id, conflict, reply } => self.conflict_form(id, conflict, reply),
+            Bg::Failure { failure, reply } => self.failure_form(&failure, reply),
+            Bg::Done { id, report } => self.finish_job(id, &report),
+        }
+    }
+
+    /// A job ended: refresh, and say what went wrong.
+    fn finish_job(&mut self, id: u64, report: &ops::Report) {
+        let Some(index) = self.jobs.iter().position(|j| j.id == id) else { return };
+        let job = self.jobs.remove(index);
+        self.layers.retain(|l| match l {
+            Layer::Progress { id: shown, .. } | Layer::Confirm(_, ConfirmPurpose::CancelJob { id: shown, .. }) => {
+                *shown != id
+            }
+            _ => true,
+        });
+        if job.kind == JobKind::Sizes {
+            for panel in &mut self.panels {
+                let sizes: Vec<(OsString, u64)> = report
+                    .sizes
+                    .iter()
+                    .filter(|(path, _)| path.parent() == Some(panel.path.as_path()))
+                    .filter_map(|(path, size)| Some((path.file_name()?.to_os_string(), size.bytes)))
+                    .collect();
+                if !sizes.is_empty() {
+                    panel.set_dir_sizes(sizes);
                 }
-                self.reload(0);
-                self.reload(1);
-                if report.cancelled || !report.errors.is_empty() {
-                    let mut lines = Vec::new();
-                    if report.cancelled {
-                        lines.push("Operace byla přerušena.".to_string());
-                    }
-                    for (path, reason) in report.errors.iter().take(8) {
-                        let name = path.file_name().map_or_else(|| path.to_string_lossy(), |n| n.to_string_lossy());
-                        lines.push(format!("{name}: {reason}"));
-                    }
-                    if report.errors.len() > 8 {
-                        lines.push(format!("… a {} dalších", report.errors.len() - 8));
-                    }
-                    let danger = !report.errors.is_empty();
-                    self.message_with(&title, lines, danger);
-                }
+            }
+            return;
+        }
+        if report.errors.is_empty() && !report.cancelled {
+            self.panels[job.side].selection.clear();
+        }
+        let other = 1 - job.side;
+        self.reload_focus(job.side, job.focus);
+        self.reload(other);
+        // A cancel was the user's own choice: only errors are worth a word.
+        if !report.errors.is_empty() {
+            let mut lines = Vec::new();
+            if report.cancelled {
+                lines.push("Operace byla přerušena.".to_string());
+            }
+            for (path, reason) in report.errors.iter().take(8) {
+                let name = path.file_name().map_or_else(|| path.to_string_lossy(), |n| n.to_string_lossy());
+                lines.push(format!("{name}: {reason}"));
+            }
+            if report.errors.len() > 8 {
+                lines.push(format!("… a {} dalších", report.errors.len() - 8));
+            }
+            self.message_with(&job.title, lines, true);
+        }
+    }
+
+    /// Runs `work` on a worker thread. Its progress window appears after a
+    /// moment, unless the job is done by then.
+    fn start_job<F>(&mut self, kind: JobKind, title: &str, side: usize, focus: Option<OsString>, work: F)
+    where
+        F: FnOnce(&Control, &mut dyn ops::Ui) -> ops::Report + Send + 'static,
+    {
+        self.next_job += 1;
+        let id = self.next_job;
+        let control = Arc::new(Control::default());
+        let now = Instant::now();
+        self.jobs.push(Job {
+            id,
+            kind,
+            title: title.to_string(),
+            control: Arc::clone(&control),
+            progress: ops::Progress::default(),
+            side,
+            focus,
+            started: now,
+            show_at: Some(now + PROGRESS_DELAY),
+            paused_since: None,
+            paused_total: Duration::ZERO,
+            samples: VecDeque::new(),
+        });
+        let tx = self.tx.clone();
+        let waker = self.waker.clone();
+        thread::spawn(move || {
+            let mut worker = Worker { id, tx, waker, last: None };
+            let report = work(&control, &mut worker);
+            worker.send(Bg::Done { id, report });
+        });
+    }
+
+    /// Shows the progress windows that are due (nothing else open).
+    fn show_due_jobs(&mut self) -> bool {
+        if !self.layers.is_empty() {
+            return false;
+        }
+        let now = Instant::now();
+        let Some(job) = self.jobs.iter_mut().find(|j| j.show_at.is_some_and(|t| t <= now)) else { return false };
+        job.show_at = None;
+        let id = job.id;
+        self.layers.push(Layer::Progress { id, focus: 0 });
+        true
+    }
+
+    /// F12: the progress window of a running job (a list when there are more).
+    fn jobs_menu(&mut self) {
+        match self.jobs.as_slice() {
+            [] => self.message_with("Operace", vec!["Na pozadí nic neběží.".to_string()], false),
+            [job] => {
+                let id = job.id;
+                self.layers.push(Layer::Progress { id, focus: 0 });
+            }
+            jobs => {
+                let items = jobs
+                    .iter()
+                    .map(|j| {
+                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a percentage")]
+                        let percent = (j.fraction() * 100.0).floor() as u32;
+                        MenuItem::new(j.title.clone(), format!("{percent} %"))
+                    })
+                    .collect();
+                let ids = jobs.iter().map(|j| j.id).collect();
+                self.layers.push(Layer::Menu(Menu::new("Operace", items), MenuPurpose::Jobs(ids)));
             }
         }
     }
 
-    fn start_job<F>(&mut self, title: &str, side: usize, work: F)
-    where
-        F: FnOnce(&AtomicBool, &mut dyn FnMut(&ops::Progress)) -> ops::Report + Send + 'static,
-    {
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.job = Some(Arc::clone(&cancel));
-        self.layers.push(Layer::Progress(ProgressView { title: title.to_string(), ..ProgressView::default() }));
-        let tx = self.tx.clone();
-        let waker = self.waker.clone();
-        let title = title.to_string();
-        thread::spawn(move || {
-            let mut last: Option<Instant> = None;
-            let mut on_progress = |progress: &ops::Progress| {
-                if last.is_none_or(|t| t.elapsed() >= Duration::from_millis(50)) {
-                    last = Some(Instant::now());
-                    let _ = tx.send(Bg::Progress(progress.clone()));
-                    Self::wake(waker.as_ref());
+    fn show_job(&mut self, id: Option<u64>) {
+        if let Some(id) = id
+            && self.jobs.iter().any(|j| j.id == id)
+        {
+            self.layers.push(Layer::Progress { id, focus: 0 });
+        }
+    }
+
+    /// Asks before cancelling a job; it waits meanwhile.
+    fn confirm_cancel(&mut self, id: u64) {
+        let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) else { return };
+        let resume = !job.control.is_paused();
+        job.set_paused(true);
+        let title = job.title.clone();
+        let dialog =
+            ConfirmDialog::new(&title, vec!["Přerušit operaci?".to_string()], &["Přerušit", "Pokračovat"], true);
+        self.layers.push(Layer::Confirm(dialog, ConfirmPurpose::CancelJob { id, resume }));
+    }
+
+    /// Cancels every job and waits (briefly) until they have cleaned up.
+    fn cancel_jobs(&mut self) {
+        for job in &self.jobs {
+            job.control.cancel();
+            job.control.set_paused(false);
+        }
+        // Dropping open questions answers them with "cancel".
+        self.layers.clear();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !self.jobs.is_empty() {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else { break };
+            match self.rx.recv_timeout(left) {
+                Ok(Bg::Done { id, .. }) => self.jobs.retain(|j| j.id != id),
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+    }
+
+    /// Keys in a progress window.
+    fn progress_key(&mut self, key: Key, id: u64, focus: usize) {
+        let pressed = match key.code {
+            KeyCode::Esc => Some(2),
+            KeyCode::Enter => Some(focus),
+            KeyCode::Char(' ') => Some(0),
+            KeyCode::Left | KeyCode::BackTab => {
+                self.set_progress_focus((focus + 2) % 3);
+                None
+            }
+            KeyCode::Right | KeyCode::Tab => {
+                self.set_progress_focus((focus + 1) % 3);
+                None
+            }
+            KeyCode::Char(c) => match c.to_lowercase().next() {
+                Some('p') => Some(0),
+                Some('n') => Some(1),
+                Some('z') => Some(2),
+                _ => None,
+            },
+            _ => None,
+        };
+        match pressed {
+            Some(0) => {
+                if let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) {
+                    let paused = job.control.is_paused();
+                    job.set_paused(!paused);
                 }
-            };
-            let report = work(&cancel, &mut on_progress);
-            let _ = tx.send(Bg::Done { report, title, side });
-            Self::wake(waker.as_ref());
-        });
+            }
+            Some(1) => {
+                self.layers.pop();
+            }
+            Some(_) => self.confirm_cancel(id),
+            None => {}
+        }
+    }
+
+    fn set_progress_focus(&mut self, new: usize) {
+        if let Some(Layer::Progress { focus, .. }) = self.layers.last_mut() {
+            *focus = new;
+        }
     }
 
     // ---- input -----------------------------------------------------------
@@ -561,7 +997,8 @@ impl App {
         let a = self.active;
         let cmd_empty = self.cmdline.is_empty();
         match key.code {
-            KeyCode::F(10) if plain && !shift => return Some(Request::Quit),
+            KeyCode::F(10) if plain && !shift => return self.quit(),
+            KeyCode::F(12) if plain && !shift => self.jobs_menu(),
             KeyCode::F(1) if plain && !shift => self.show_help(),
             KeyCode::F(9) if plain && !shift => self.options_menu(),
             KeyCode::Tab | KeyCode::BackTab if !m.ctrl && !m.alt => self.active = 1 - a,
@@ -614,12 +1051,17 @@ impl App {
             }
             KeyCode::F(3) if plain && !shift => return self.view_current(),
             KeyCode::F(4) if plain && !shift => return self.edit_current(),
-            KeyCode::F(5) if plain && !shift => self.copy_dialog(false),
-            KeyCode::F(6) if plain && !shift => self.copy_dialog(true),
-            KeyCode::F(6) if plain && shift => self.rename_dialog(),
+            KeyCode::F(4) if plain && shift => self.new_file_dialog(),
+            KeyCode::F(5) if plain => self.transfer_form(ops::Mode::Copy, shift),
+            KeyCode::F(6) if plain => self.transfer_form(ops::Mode::Move, shift),
+            KeyCode::F(6) if alt && !shift => self.link_form(),
             KeyCode::F(7) if plain && !shift => self.mkdir_dialog(),
-            KeyCode::F(8) if plain => self.delete_dialog(!shift),
-            KeyCode::Delete if plain && cmd_empty => self.delete_dialog(!shift),
+            KeyCode::F(8) if plain => self.delete_dialog(if shift { DeleteMode::Permanent } else { DeleteMode::Trash }),
+            KeyCode::Delete if plain && cmd_empty => {
+                self.delete_dialog(if shift { DeleteMode::Permanent } else { DeleteMode::Trash });
+            }
+            KeyCode::Delete if alt && cmd_empty => self.delete_dialog(DeleteMode::Wipe),
+            KeyCode::Char('a') if ctrl => self.attributes_form(),
             KeyCode::Enter | KeyCode::Char('j') if ctrl => self.insert_current_name(),
             KeyCode::Char('f') if ctrl => {
                 if let Some(path) = self.panels[a].current_path() {
@@ -700,7 +1142,12 @@ impl App {
         match self.layers.last_mut()? {
             Layer::Input(dialog, _) => match key.code {
                 KeyCode::Esc => {
-                    self.layers.pop();
+                    if let Some(Layer::Input(_, InputPurpose::ConflictRename { id, conflict, reply })) =
+                        self.layers.pop()
+                    {
+                        // Back to the question.
+                        self.conflict_form(id, conflict, reply);
+                    }
                 }
                 KeyCode::Enter => {
                     if let Some(Layer::Input(dialog, purpose)) = self.layers.pop() {
@@ -720,8 +1167,11 @@ impl App {
             Layer::Confirm(dialog, _) => {
                 let chosen = match key.code {
                     KeyCode::Esc => {
-                        self.layers.pop();
-                        return None;
+                        if let Some(Layer::Confirm(dialog, purpose)) = self.layers.pop() {
+                            // Esc means the last button (cancel, continue).
+                            return self.on_confirm(dialog.buttons.len().saturating_sub(1), purpose);
+                        }
+                        None
                     }
                     KeyCode::Left | KeyCode::BackTab => {
                         dialog.prev();
@@ -738,16 +1188,14 @@ impl App {
                 if let Some(index) = chosen
                     && let Some(Layer::Confirm(_, purpose)) = self.layers.pop()
                 {
-                    self.on_confirm(index, purpose);
+                    return self.on_confirm(index, purpose);
                 }
             }
             Layer::Menu(..) => return self.menu_key(key),
-            Layer::Progress(_) => {
-                if key.code == KeyCode::Esc
-                    && let Some(cancel) = &self.job
-                {
-                    cancel.store(true, Ordering::Relaxed);
-                }
+            Layer::Form(..) => return self.form_key(key),
+            Layer::Progress { id, focus } => {
+                let (id, focus) = (*id, *focus);
+                self.progress_key(key, id, focus);
             }
             Layer::Text(view) => match key.code {
                 KeyCode::Up => view.scroll_by(-1),
@@ -761,6 +1209,83 @@ impl App {
                 }
                 _ => {}
             },
+        }
+        None
+    }
+
+    /// Keys in a form (the top layer).
+    fn form_key(&mut self, key: Key) -> Option<Request> {
+        let (ctrl, alt) = (key.mods.ctrl, key.mods.alt);
+        let Some(Layer::Form(form, _)) = self.layers.last_mut() else { return None };
+        if let Some(menu) = &mut form.history {
+            match key.code {
+                KeyCode::Esc => form.history = None,
+                KeyCode::Enter => match menu.original(menu.selected) {
+                    Some(index) => form.pick_history(index),
+                    None => form.history = None,
+                },
+                KeyCode::Up => menu.move_by(-1),
+                KeyCode::Down => menu.move_by(1),
+                KeyCode::PageUp => menu.page_up(),
+                KeyCode::PageDown => menu.page_down(),
+                KeyCode::Home => menu.home(),
+                KeyCode::End => menu.end(),
+                KeyCode::Backspace => menu.backspace(),
+                KeyCode::Char(c) if !ctrl => menu.type_char(c),
+                _ => {}
+            }
+            return None;
+        }
+        let input = form.input_focused();
+        let pressed = match key.code {
+            KeyCode::Esc => {
+                if let Some(Layer::Form(form, purpose)) = self.layers.pop() {
+                    return self.on_form(&form, purpose, None);
+                }
+                None
+            }
+            KeyCode::Down if input && (ctrl || alt) => {
+                form.open_history();
+                None
+            }
+            KeyCode::Tab | KeyCode::Down => {
+                form.next();
+                None
+            }
+            KeyCode::BackTab | KeyCode::Up => {
+                form.prev();
+                None
+            }
+            KeyCode::Enter => Some(form.enter()),
+            KeyCode::Left => {
+                form.left();
+                None
+            }
+            KeyCode::Right => {
+                form.right();
+                None
+            }
+            KeyCode::Char(c) if alt || (!input && !ctrl && c != ' ') => form.hotkey(c).flatten(),
+            KeyCode::Char(' ') if !input => form.space(),
+            _ => {
+                if let Some(field) = form.field_mut() {
+                    match key.code {
+                        KeyCode::Backspace => field.backspace(),
+                        KeyCode::Delete => field.delete(),
+                        KeyCode::Home => field.home(),
+                        KeyCode::End => field.end(),
+                        KeyCode::Char('y') if ctrl => field.clear(),
+                        KeyCode::Char(c) if !ctrl && !c.is_control() => field.insert(c),
+                        _ => {}
+                    }
+                }
+                None
+            }
+        };
+        if let Some(button) = pressed
+            && let Some(Layer::Form(form, purpose)) = self.layers.pop()
+        {
+            return self.on_form(&form, purpose, Some(button));
         }
         None
     }
@@ -1010,7 +1535,11 @@ impl App {
     fn view_current(&mut self) -> Option<Request> {
         let panel = &self.panels[self.active];
         let entry = panel.current()?;
+        if entry.is_parent() {
+            return None;
+        }
         if entry.is_dir_like() {
+            self.measure_dirs();
             return None;
         }
         self.associated(entry, Action::View).or_else(|| Some(Request::View(panel.path.join(&entry.name))))
@@ -1065,28 +1594,348 @@ impl App {
         (paths, what)
     }
 
-    fn copy_dialog(&mut self, move_items: bool) {
-        let (sources, what) = self.targets();
+    /// F5/F6, and with `current` (Shift) only the item under the cursor,
+    /// offered under its own name (a copy or rename next to it).
+    fn transfer_form(&mut self, mode: ops::Mode, current: bool) {
+        let side = self.active;
+        let panel = &self.panels[side];
+        let (sources, what, target) = if current {
+            let Some(entry) = panel.current().filter(|e| !e.is_parent()) else { return };
+            (vec![panel.path.join(&entry.name)], format!("„{}“", entry.display), entry.display.clone())
+        } else {
+            let (sources, what) = self.targets();
+            let mut target = self.panels[1 - side].path.to_string_lossy().into_owned();
+            if !target.ends_with('/') {
+                target.push('/');
+            }
+            (sources, what, target)
+        };
         if sources.is_empty() {
             return;
         }
-        let other = &self.panels[1 - self.active].path;
-        let mut target = other.to_string_lossy().into_owned();
+        let (title, verb, button) = match (mode, current) {
+            (ops::Mode::Copy, _) => ("Kopírovat", "Kopírovat", "&Kopírovat"),
+            (ops::Mode::Move, false) => ("Přesunout", "Přesunout", "Přes&unout"),
+            (ops::Mode::Move, true) => ("Přejmenovat", "Přejmenovat nebo přesunout", "Přej&menovat"),
+        };
+        let defaults = self.transfer_defaults;
+        let mut form = Form::new(title)
+            .text(format!("{verb} {what} do:"))
+            .input("target", &target, self.target_history.clone())
+            .separator()
+            .text("Když cíl existuje:")
+            .radios(
+                0,
+                &["&Ptát se", "Př&epsat", "Přeskoči&t", "Přepsat &starší", "Přejme&novat", "Př&ipojit"],
+                defaults.existing,
+            );
+        if mode == ops::Mode::Copy {
+            form = form
+                .separator()
+                .check(
+                    "preserve",
+                    "Zachovat &atributy (práva, vlastník, časy, xattr)",
+                    Check::from_bool(defaults.preserve),
+                )
+                .check("follow", "Kopírovat &obsah symbolických odkazů", Check::from_bool(defaults.follow));
+        }
+        let form = form.separator().buttons(&[button, "&Zrušit"], 0);
+        let title = match (mode, current) {
+            (ops::Mode::Copy, _) => "Kopírování",
+            (ops::Mode::Move, false) => "Přesun",
+            (ops::Mode::Move, true) => "Přejmenování",
+        };
+        self.layers.push(Layer::Form(form, FormPurpose::Transfer { sources, mode, side, title }));
+    }
+
+    /// Alt+F6: links to the selected items.
+    fn link_form(&mut self) {
+        let side = self.active;
+        let (sources, what) = self.targets();
+        let [first, ..] = sources.as_slice() else { return };
+        let mut target = self.panels[1 - side].path.to_string_lossy().into_owned();
         if !target.ends_with('/') {
             target.push('/');
         }
-        let (title, verb) = if move_items { ("Přesunout", "Přesunout") } else { ("Kopírovat", "Kopírovat") };
-        let dialog = InputDialog::new(title, &format!("{verb} {what} do:"), &target);
-        let side = self.active;
-        self.layers.push(Layer::Input(dialog, InputPurpose::Copy { sources, move_items, side }));
+        if let ([_], Some(name)) = (sources.as_slice(), first.file_name()) {
+            target.push_str(&name.to_string_lossy());
+        }
+        let form = Form::new("Vytvořit odkaz")
+            .text(format!("Odkaz na {what}:"))
+            .input("target", &target, self.target_history.clone())
+            .separator()
+            .radios(1, &["&Symbolický", "Symbolický &relativní", "&Pevný"], self.link_kind)
+            .separator()
+            .buttons(&["&Vytvořit", "&Zrušit"], 0);
+        self.layers.push(Layer::Form(form, FormPurpose::Link { sources, side }));
     }
 
-    fn rename_dialog(&mut self) {
-        let panel = &self.panels[self.active];
-        let Some(entry) = panel.current().filter(|e| !e.is_parent()) else { return };
-        let from = panel.path.join(&entry.name);
-        let dialog = InputDialog::new("Přejmenovat", &format!("Nový název pro „{}“:", entry.display), &entry.display);
-        self.layers.push(Layer::Input(dialog, InputPurpose::Rename(from)));
+    /// Ctrl+A: permission bits of the selected items.
+    fn attributes_form(&mut self) {
+        let side = self.active;
+        let panel = &self.panels[side];
+        let entries: Vec<&Entry> = panel.targets();
+        let [first, ..] = entries.as_slice() else { return };
+        let paths: Vec<PathBuf> = entries.iter().map(|e| panel.path.join(&e.name)).collect();
+        let dirs = entries.iter().any(|e| e.is_dir_like());
+        let state = |bit: u32| {
+            let on = entries.iter().filter(|e| e.mode & bit != 0).count();
+            if on == 0 {
+                Check::Off
+            } else if on == entries.len() {
+                Check::On
+            } else {
+                Check::Mixed
+            }
+        };
+        let initial: Vec<(u32, Check)> = MODE_BITS.iter().map(|&(bit, _)| (bit, state(bit))).collect();
+        let what = match entries.as_slice() {
+            [one] => format!("„{}“", one.display),
+            many => format!("{} {}", many.len(), plural(many.len(), "položka", "položky", "položek")),
+        };
+        let mut form = Form::new("Atributy").text(what);
+        let check = |key: &str| initial[MODE_BITS.iter().position(|&(_, k)| k == key).unwrap_or(0)].1;
+        if !cfg!(unix) {
+            let form = form
+                .separator()
+                .check("write", "Povolit &zápis (jinak jen pro čtení)", check("write"))
+                .separator()
+                .buttons(&["&Nastavit", "&Zrušit"], 0);
+            self.layers.push(Layer::Form(form, FormPurpose::Attributes { paths, side, initial }));
+            return;
+        }
+        if let [one] = entries.as_slice() {
+            let owner = one.owner.as_deref().map_or_else(|| one.uid.to_string(), str::to_string);
+            let group = one.group.as_deref().map_or_else(|| one.gid.to_string(), str::to_string);
+            form = form.text(format!("Vlastník {owner} · skupina {group} · {:04o}", one.mode & 0o7777));
+        } else {
+            form = form.text(format!("První: {:04o} (rozdílné hodnoty jsou [?])", first.mode & 0o7777));
+        }
+        let row = |form: Form, name: &str, keys: [&'static str; 3]| {
+            form.row(|r| {
+                r.label_w(name, 10)
+                    .check_w(keys[0], "", check(keys[0]), 7)
+                    .check_w(keys[1], "", check(keys[1]), 7)
+                    .check_w(keys[2], "", check(keys[2]), 8)
+            })
+        };
+        form =
+            form.separator().row(|r| r.label_w("", 10).label_w("Čtení", 7).label_w("Zápis", 7).label_w("Spuštění", 8));
+        form = row(form, "Vlastník", ["ur", "uw", "ux"]);
+        form = row(form, "Skupina", ["gr", "gw", "gx"]);
+        form = row(form, "Ostatní", ["or", "ow", "ox"]);
+        form = form.row(|r| {
+            r.check("suid", "Set &UID", check("suid")).check("sgid", "Set &GID", check("sgid")).check(
+                "sticky",
+                "&Sticky",
+                check("sticky"),
+            )
+        });
+        if dirs {
+            form = form.separator().check("recursive", "Včetně &obsahu adresářů", Check::Off);
+        }
+        let form = form.separator().buttons(&["&Nastavit", "&Zrušit"], 0);
+        self.layers.push(Layer::Form(form, FormPurpose::Attributes { paths, side, initial }));
+    }
+
+    /// Shift+F4: a new file, straight to the editor.
+    fn new_file_dialog(&mut self) {
+        let dialog = InputDialog::new("Nový soubor", "Název souboru k úpravě:", "");
+        self.layers.push(Layer::Input(dialog, InputPurpose::NewFile));
+    }
+
+    /// F3 on directories: their sizes (the selected ones, or the current).
+    fn measure_dirs(&mut self) {
+        let side = self.active;
+        let panel = &self.panels[side];
+        let selected: Vec<PathBuf> = panel
+            .entries()
+            .iter()
+            .filter(|e| e.is_dir_like() && !e.is_parent() && panel.is_selected(e))
+            .map(|e| panel.path.join(&e.name))
+            .collect();
+        let paths = if selected.is_empty() { panel.current_path().into_iter().collect() } else { selected };
+        self.start_job(JobKind::Sizes, "Velikost", side, None, move |control, ui| ops::sizes(&paths, control, ui));
+    }
+
+    /// The question for an existing target.
+    fn conflict_form(&mut self, id: u64, conflict: Conflict, reply: Sender<Answer>) {
+        let when = |time: Option<SystemTime>| {
+            let (date, time) = format::date_time(time);
+            format!("{date} {time}")
+        };
+        let line = |size: u64, time: Option<SystemTime>| format!("{:>16}  {}", format::size_grouped(size), when(time));
+        let mut buttons = vec!["&Přepsat", "Př&eskočit", "Přejme&novat"];
+        if conflict.can_append {
+            buttons.push("Př&ipojit");
+        }
+        buttons.extend(["Přepsat &starší", "&Zrušit"]);
+        let form = Form::new("Cíl už existuje")
+            .text(draw::fit_left(&conflict.target.to_string_lossy(), 64, '…'))
+            .separator()
+            .row(|r| r.label_w("Nový", 10).label(&line(conflict.source_size, conflict.source_modified)))
+            .row(|r| r.label_w("Stávající", 10).label(&line(conflict.target_size, conflict.target_modified)))
+            .separator()
+            .check("all", "&Všem dalším", Check::Off)
+            .buttons(&buttons, 0);
+        self.layers.push(Layer::Form(form, FormPurpose::Conflict { id, conflict, reply }));
+    }
+
+    /// The question after an error.
+    fn failure_form(&mut self, failure: &Failure, reply: Sender<ErrorChoice>) {
+        let mut buttons = vec!["&Opakovat", "&Přeskočit", "Přeskočit &vše"];
+        if let Some(alternative) = &failure.alternative {
+            buttons.push(alternative);
+        }
+        buttons.push("&Zrušit");
+        let form = Form::new("Chyba")
+            .danger()
+            .text(failure.action.clone())
+            .text(draw::fit_left(&failure.path.to_string_lossy(), 64, '…'))
+            .text(failure.message.clone())
+            .buttons(&buttons, 0);
+        let alternative = failure.alternative.is_some();
+        self.layers.push(Layer::Form(form, FormPurpose::Failure { reply, alternative }));
+    }
+
+    /// Remembers a typed target (most recent last, no duplicates).
+    fn remember_target(&mut self, text: &str) {
+        self.target_history.retain(|t| t != text);
+        self.target_history.push(text.to_string());
+        if self.target_history.len() > 30 {
+            self.target_history.remove(0);
+        }
+    }
+
+    /// A form was closed: `button` pressed, or `None` (Esc).
+    fn on_form(&mut self, form: &Form, purpose: FormPurpose, button: Option<usize>) -> Option<Request> {
+        match purpose {
+            FormPurpose::Transfer { sources, mode, side, title } if button == Some(0) => {
+                self.start_transfer(form, sources, mode, side, title);
+            }
+            FormPurpose::Conflict { id, conflict, reply } => self.answer_conflict(form, id, conflict, reply, button),
+            FormPurpose::Failure { reply, alternative } => {
+                let choice = match (button, alternative) {
+                    (Some(0), _) => ErrorChoice::Retry,
+                    (Some(1), _) => ErrorChoice::Skip,
+                    (Some(2), _) => ErrorChoice::SkipAll,
+                    (Some(3), true) => ErrorChoice::Alternative,
+                    _ => ErrorChoice::Cancel,
+                };
+                let _ = reply.send(choice);
+            }
+            FormPurpose::Link { sources, side } if button == Some(0) => self.start_link(form, sources, side),
+            FormPurpose::Attributes { paths, side, initial } if button == Some(0) => {
+                self.start_chmod(form, paths, side, &initial);
+            }
+            FormPurpose::Transfer { .. } | FormPurpose::Link { .. } | FormPurpose::Attributes { .. } => {}
+        }
+        None
+    }
+
+    fn start_transfer(&mut self, form: &Form, sources: Vec<PathBuf>, mode: ops::Mode, side: usize, title: &str) {
+        let text = form.text_of("target");
+        if text.trim().is_empty() {
+            return;
+        }
+        self.remember_target(&text);
+        let into = text.ends_with('/') || text.ends_with(std::path::MAIN_SEPARATOR);
+        let target = self.resolve(&text);
+        let existing = form.radio_of(0);
+        self.transfer_defaults.existing = existing;
+        if mode == ops::Mode::Copy {
+            self.transfer_defaults.preserve = form.check_of("preserve").is_on();
+            self.transfer_defaults.follow = form.check_of("follow").is_on();
+        }
+        let options = ops::TransferOptions {
+            mode,
+            existing: EXISTING.get(existing).copied().unwrap_or_default(),
+            preserve: self.transfer_defaults.preserve,
+            follow_links: self.transfer_defaults.follow,
+        };
+        let focus = self.new_name(side, &target, into);
+        let kind = if mode == ops::Mode::Copy { JobKind::Copy } else { JobKind::Move };
+        self.start_job(kind, title, side, focus, move |control, ui| {
+            ops::transfer(&sources, &target, into, options, control, ui)
+        });
+    }
+
+    /// The name for the cursor when `target` is a new name next to the
+    /// sources (not a directory to put them in).
+    fn new_name(&self, side: usize, target: &Path, into: bool) -> Option<OsString> {
+        let renamed = !into && !target.is_dir() && target.parent() == Some(self.panels[side].path.as_path());
+        renamed.then(|| target.file_name().map(std::ffi::OsStr::to_os_string)).flatten()
+    }
+
+    fn answer_conflict(
+        &mut self,
+        form: &Form,
+        id: u64,
+        conflict: Conflict,
+        reply: Sender<Answer>,
+        button: Option<usize>,
+    ) {
+        let for_all = form.check_of("all").is_on();
+        // `None` is "rename"; the buttons are those of `conflict_form`.
+        let mut actions = vec![Some(Resolution::Overwrite), Some(Resolution::Skip), None];
+        if conflict.can_append {
+            actions.push(Some(Resolution::Append));
+        }
+        actions.extend([Some(Resolution::OverwriteOlder), Some(Resolution::Cancel)]);
+        let resolution = match button.map(|b| actions.get(b).cloned().flatten()) {
+            // Rename: for all picks free names, once asks for the name.
+            Some(None) if for_all => Resolution::Rename(ops::unique_name(&conflict.target)),
+            Some(None) => {
+                let suggestion = ops::unique_name(&conflict.target);
+                let name = suggestion.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
+                let dialog = InputDialog::new("Přejmenovat", "Nový název kopie:", &name);
+                self.layers.push(Layer::Input(dialog, InputPurpose::ConflictRename { id, conflict, reply }));
+                return;
+            }
+            Some(Some(resolution)) => resolution,
+            None => Resolution::Cancel,
+        };
+        let _ = reply.send(Answer { resolution, for_all });
+    }
+
+    fn start_link(&mut self, form: &Form, sources: Vec<PathBuf>, side: usize) {
+        let text = form.text_of("target");
+        if text.trim().is_empty() {
+            return;
+        }
+        self.remember_target(&text);
+        self.link_kind = form.radio_of(1);
+        let kind = [ops::LinkKind::Symbolic, ops::LinkKind::Relative, ops::LinkKind::Hard]
+            .get(self.link_kind)
+            .copied()
+            .unwrap_or(ops::LinkKind::Symbolic);
+        let into = text.ends_with('/');
+        let target = self.resolve(&text);
+        let focus = self.new_name(side, &target, into);
+        self.start_job(JobKind::Link, "Odkazy", side, focus, move |control, ui| {
+            ops::link(&sources, &target, into, kind, control, ui)
+        });
+    }
+
+    fn start_chmod(&mut self, form: &Form, paths: Vec<PathBuf>, side: usize, initial: &[(u32, Check)]) {
+        // Only what the user changed: a recursive change must not spread
+        // bits that merely happened to be set on the top.
+        let (mut set, mut clear) = (0, 0);
+        for (&(bit, before), &(_, key)) in initial.iter().zip(MODE_BITS) {
+            match form.check_of(key) {
+                now if now == before => {}
+                Check::On => set |= bit,
+                Check::Off => clear |= bit,
+                Check::Mixed => {}
+            }
+        }
+        let recursive = form.check_of("recursive").is_on();
+        if set == 0 && clear == 0 {
+            return;
+        }
+        self.start_job(JobKind::Chmod, "Atributy", side, None, move |control, ui| {
+            ops::chmod(&paths, set, clear, recursive, control, ui)
+        });
     }
 
     fn mkdir_dialog(&mut self) {
@@ -1147,27 +1996,64 @@ impl App {
         }
     }
 
-    fn delete_dialog(&mut self, to_trash: bool) {
+    fn delete_dialog(&mut self, mode: DeleteMode) {
         let (paths, what) = self.targets();
         if paths.is_empty() {
             return;
         }
-        let (title, line, button) = if to_trash {
-            ("Do koše", format!("Přesunout {what} do koše?"), "Do koše")
-        } else {
-            ("Trvale smazat", format!("Trvale smazat {what}? Nelze vrátit."), "Smazat")
+        let (title, lines, button) = match mode {
+            DeleteMode::Trash => ("Do koše", vec![format!("Přesunout {what} do koše?")], "Do koše"),
+            DeleteMode::Permanent => ("Trvale smazat", vec![format!("Trvale smazat {what}? Nelze vrátit.")], "Smazat"),
+            DeleteMode::Wipe => (
+                "Přepsat a smazat",
+                vec![
+                    format!("Přepsat {what} nulami a smazat?"),
+                    "Obsah ani názvy nepůjde obnovit.".to_string(),
+                    "Na SSD a discích s copy-on-write (btrfs, ZFS, APFS)".to_string(),
+                    "nemusí přepsání zasáhnout všechny kopie dat.".to_string(),
+                ],
+                "Přepsat a smazat",
+            ),
         };
-        let dialog = ConfirmDialog::new(title, vec![line], &[button, "Zrušit"], !to_trash);
+        let dialog = ConfirmDialog::new(title, lines, &[button, "Zrušit"], mode != DeleteMode::Trash);
         let side = self.active;
-        self.layers.push(Layer::Confirm(dialog, ConfirmPurpose::Delete { paths, to_trash, side }));
+        self.layers.push(Layer::Confirm(dialog, ConfirmPurpose::Delete { paths, mode, side }));
+    }
+
+    /// F10: asks first when operations are still running.
+    fn quit(&mut self) -> Option<Request> {
+        if self.jobs.is_empty() {
+            return Some(Request::Quit);
+        }
+        let n = self.jobs.len();
+        let lines = vec![
+            format!("Ještě běží {n} {}.", plural(n, "operace", "operace", "operací")),
+            "Přerušit a skončit?".to_string(),
+        ];
+        let dialog = ConfirmDialog::new("Konec", lines, &["Skončit", "Zrušit"], true);
+        self.layers.push(Layer::Confirm(dialog, ConfirmPurpose::Quit));
+        None
     }
 
     fn on_input(&mut self, text: &str, purpose: InputPurpose) -> Option<Request> {
-        if let InputPurpose::Filter(side) = purpose {
-            // An empty filter switches it off.
-            self.panels[side].set_filter(text);
-            return None;
-        }
+        let purpose = match purpose {
+            InputPurpose::Filter(side) => {
+                // An empty filter switches it off.
+                self.panels[side].set_filter(text);
+                return None;
+            }
+            InputPurpose::ConflictRename { id, conflict, reply } => {
+                let name = text.trim();
+                if name.is_empty() || name.contains('/') {
+                    self.conflict_form(id, conflict, reply);
+                } else {
+                    let target = conflict.target.with_file_name(name);
+                    let _ = reply.send(Answer { resolution: Resolution::Rename(target), for_all: false });
+                }
+                return None;
+            }
+            other => other,
+        };
         if text.trim().is_empty() {
             return None;
         }
@@ -1185,48 +2071,53 @@ impl App {
                             .map(|c| c.as_os_str().to_os_string());
                         self.reload_focus(a, focus);
                     }
-                    Err(err) => self.message("Nový adresář", vec![path.display().to_string(), err.to_string()]),
-                }
-            }
-            InputPurpose::Rename(from) => {
-                let to = from.parent().map_or_else(|| self.resolve(text), |dir| normalize(&dir.join(text.trim())));
-                match ops::rename(&from, &to) {
-                    Ok(()) => {
-                        let focus = to.file_name().map(std::ffi::OsStr::to_os_string);
-                        self.reload_focus(a, focus);
-                        let other = 1 - a;
-                        self.reload(other);
+                    Err(err) => {
+                        self.message("Nový adresář", vec![path.display().to_string(), ops::describe(&err)]);
                     }
-                    Err(err) => self.message("Přejmenovat", vec![to.display().to_string(), err.to_string()]),
                 }
             }
-            InputPurpose::Copy { sources, move_items, side } => {
-                let target = self.resolve(text);
-                let title = if move_items { "Přesun" } else { "Kopírování" };
-                self.start_job(title, side, move |cancel, progress| {
-                    ops::copy(&sources, &target, move_items, cancel, progress)
-                });
-            }
+            InputPurpose::NewFile => return Some(Request::Edit(self.resolve(text))),
             InputPurpose::Select(select) => {
                 self.panels[a].select_mask(text.trim(), select, false);
             }
-            InputPurpose::Filter(_) => {}
+            InputPurpose::Filter(_) | InputPurpose::ConflictRename { .. } => {}
         }
         None
     }
 
-    fn on_confirm(&mut self, index: usize, purpose: ConfirmPurpose) {
+    fn on_confirm(&mut self, index: usize, purpose: ConfirmPurpose) -> Option<Request> {
         match purpose {
             ConfirmPurpose::Info => {}
-            ConfirmPurpose::Delete { paths, to_trash, side } => {
+            ConfirmPurpose::Delete { paths, mode, side } => {
                 if index == 0 {
-                    let title = if to_trash { "Přesun do koše" } else { "Mazání" };
-                    self.start_job(title, side, move |cancel, progress| {
-                        ops::delete(&paths, to_trash, cancel, progress)
+                    let title = match mode {
+                        DeleteMode::Trash => "Přesun do koše",
+                        DeleteMode::Permanent => "Mazání",
+                        DeleteMode::Wipe => "Přepsání a smazání",
+                    };
+                    self.start_job(JobKind::Delete(mode), title, side, None, move |control, ui| {
+                        ops::delete(&paths, mode, control, ui)
                     });
                 }
             }
+            ConfirmPurpose::CancelJob { id, resume } => {
+                if let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) {
+                    if index == 0 {
+                        job.control.cancel();
+                        job.set_paused(false);
+                    } else if resume {
+                        job.set_paused(false);
+                    }
+                }
+            }
+            ConfirmPurpose::Quit => {
+                if index == 0 {
+                    self.cancel_jobs();
+                    return Some(Request::Quit);
+                }
+            }
         }
+        None
     }
 
     // ---- menus -------------------------------------------------------------
@@ -1354,6 +2245,7 @@ impl App {
                     self.load(a, path.clone(), None);
                 }
             }
+            MenuPurpose::Jobs(ids) => self.show_job(ids.get(index).copied()),
             MenuPurpose::CommandHistory(commands) => {
                 if let Some(command) = commands.get(index) {
                     self.cmdline.set(command);
@@ -1486,9 +2378,11 @@ impl App {
         if let Some(pattern) = &self.quick {
             cursor = Some(panel_ui::quick_search(buf, rects[self.active], pattern, &theme));
         }
+        self.background_jobs(buf, cmd_area, &theme);
         for layer in &mut self.layers {
             cursor = match layer {
                 Layer::Input(dialog, _) => Some(dialog.render(buf, area, &theme)),
+                Layer::Form(form, _) => form.render(buf, area, &theme),
                 Layer::Confirm(dialog, _) => {
                     dialog.render(buf, area, &theme);
                     None
@@ -1497,8 +2391,10 @@ impl App {
                     menu.render(buf, area, &theme);
                     None
                 }
-                Layer::Progress(view) => {
-                    view.render(buf, area, &theme);
+                Layer::Progress { id, focus } => {
+                    if let Some(job) = self.jobs.iter().find(|j| j.id == *id) {
+                        job.view(*focus).render(buf, area, &theme);
+                    }
                     None
                 }
                 Layer::Text(view) => {
@@ -1508,6 +2404,31 @@ impl App {
             };
         }
         cursor
+    }
+}
+
+impl App {
+    /// Jobs without a window are listed at the right end of the command line.
+    fn background_jobs(&self, buf: &mut Buffer, area: Rect, theme: &Theme) {
+        let shown = |id: u64| self.layers.iter().any(|l| matches!(l, Layer::Progress { id: s, .. } if *s == id));
+        let hidden: Vec<String> = self
+            .jobs
+            .iter()
+            .filter(|j| j.show_at.is_none() && !shown(j.id))
+            .map(|j| {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a percentage")]
+                let percent = (j.fraction() * 100.0).floor() as u32;
+                let paused = if j.control.is_paused() { " ⏸" } else { "" };
+                format!("{} {percent} %{paused}", j.title)
+            })
+            .collect();
+        if hidden.is_empty() {
+            return;
+        }
+        let text = format!(" {} · F12 ", hidden.join(" · "));
+        let width = u16::try_from(draw::width(&text)).unwrap_or(u16::MAX).min(area.width / 2);
+        let c = &theme.colors;
+        draw::text(buf, area.right() - width, area.y, &text, width, Theme::bold(c.focus_fg, c.focus_bg));
     }
 }
 
@@ -1828,6 +2749,120 @@ edit = "vim %s -- %d"
         press(&mut app, KeyCode::Enter, Mods::NONE);
         settle(&mut app);
         assert!(!dir.path().join("notes.txt").exists());
+    }
+
+    /// Waits until the screen shows `text` (a question from a job).
+    fn wait_for(app: &mut App, text: &str) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !screen(app).contains(text) {
+            assert!(Instant::now() < deadline, "no {text:?} on the screen:\n{}", screen(app));
+            app.poll();
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn conflicts_ask_and_can_rename() {
+        let dir = fixture();
+        std::fs::write(dir.path().join("alpha/notes.txt"), b"old").unwrap();
+        let mut app = app_in(dir.path());
+        focus(&mut app, "notes.txt");
+        // The target is offered as the other panel; typing replaces it.
+        press(&mut app, KeyCode::F(5), Mods::NONE);
+        type_text(&mut app, "alpha/");
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        wait_for(&mut app, "Cíl už existuje");
+        press(&mut app, KeyCode::Char('n'), Mods::NONE);
+        assert!(screen(&mut app).contains("notes (2).txt"));
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        settle(&mut app);
+        assert_eq!(std::fs::read(dir.path().join("alpha/notes (2).txt")).unwrap(), b"hello");
+        assert_eq!(std::fs::read(dir.path().join("alpha/notes.txt")).unwrap(), b"old");
+        // The default button overwrites.
+        press(&mut app, KeyCode::F(5), Mods::NONE);
+        type_text(&mut app, "alpha/");
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        wait_for(&mut app, "Cíl už existuje");
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        settle(&mut app);
+        assert_eq!(std::fs::read(dir.path().join("alpha/notes.txt")).unwrap(), b"hello");
+        assert!(app.layers.is_empty());
+    }
+
+    #[test]
+    fn copy_under_a_new_name_and_wipe() {
+        let dir = fixture();
+        let mut app = app_in(dir.path());
+        focus(&mut app, "notes.txt");
+        press(&mut app, KeyCode::F(5), Mods::SHIFT);
+        type_text(&mut app, "copy.txt");
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        settle(&mut app);
+        assert_eq!(std::fs::read(dir.path().join("copy.txt")).unwrap(), b"hello");
+        assert_eq!(app.panel(0).current().unwrap().display, "copy.txt");
+        press(&mut app, KeyCode::Delete, Mods::ALT);
+        assert!(screen(&mut app).contains("Přepsat a smazat"));
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        settle(&mut app);
+        assert!(!dir.path().join("copy.txt").exists());
+        assert_eq!(press(&mut app, KeyCode::F(10), Mods::NONE).request, Some(Request::Quit));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn attributes_links_and_sizes() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = fixture();
+        std::fs::write(dir.path().join("alpha/ten.bin"), [0u8; 10]).unwrap();
+        std::fs::set_permissions(dir.path().join("notes.txt"), std::fs::Permissions::from_mode(0o644)).unwrap();
+        let mut app = app_in(dir.path());
+        focus(&mut app, "notes.txt");
+        // Ctrl+A: the ninth check box is "others may execute".
+        press(&mut app, KeyCode::Char('a'), Mods::CTRL);
+        assert!(screen(&mut app).contains("Atributy"));
+        for _ in 0..8 {
+            press(&mut app, KeyCode::Tab, Mods::NONE);
+        }
+        press(&mut app, KeyCode::Char(' '), Mods::NONE);
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        settle(&mut app);
+        let mode = std::fs::metadata(dir.path().join("notes.txt")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o645);
+
+        press(&mut app, KeyCode::F(6), Mods::ALT);
+        type_text(&mut app, "link.txt");
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        settle(&mut app);
+        assert_eq!(std::fs::read_link(dir.path().join("link.txt")).unwrap(), dir.path().join("notes.txt"));
+
+        focus(&mut app, "alpha");
+        press(&mut app, KeyCode::F(3), Mods::NONE);
+        settle(&mut app);
+        assert_eq!(app.panel(0).current().unwrap().dir_size, Some(10));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn errors_ask_what_next() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = fixture();
+        let secret = dir.path().join("secret.txt");
+        std::fs::write(&secret, b"x").unwrap();
+        std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&secret).is_ok() {
+            return; // root reads anything
+        }
+        let mut app = app_in(dir.path());
+        focus(&mut app, "secret.txt");
+        press(&mut app, KeyCode::F(5), Mods::NONE);
+        type_text(&mut app, "alpha/");
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        wait_for(&mut app, "Přeskočit vše");
+        press(&mut app, KeyCode::Char('p'), Mods::NONE);
+        settle(&mut app);
+        let text = screen(&mut app);
+        assert!(text.contains("secret.txt: "), "{text}");
+        assert!(!dir.path().join("alpha/secret.txt").exists());
     }
 
     #[test]

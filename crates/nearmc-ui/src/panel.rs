@@ -286,7 +286,7 @@ pub fn display_path(path: &Path, home: Option<&Path>) -> String {
 fn size_text(entry: &Entry) -> String {
     match entry.kind {
         EntryKind::Parent => "<NAHORU>".to_string(),
-        EntryKind::Dir => "<DIR>".to_string(),
+        EntryKind::Dir => entry.dir_size.map_or_else(|| "<DIR>".to_string(), format::size_short),
         EntryKind::Symlink { to_dir: true, .. } => "<LINK>".to_string(),
         EntryKind::Symlink { broken: true, .. } => "<?>".to_string(),
         _ => format::size_short(entry.size),
