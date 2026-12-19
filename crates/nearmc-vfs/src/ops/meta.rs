@@ -14,6 +14,20 @@ pub(crate) fn apply(src: &Path, dst: &Path, meta: &Metadata, link: bool) {
     other(src, dst, meta, link);
 }
 
+/// Gives `path` the current time, as a new file has (a clone takes the
+/// source's times along).
+#[cfg(target_vendor = "apple")]
+pub(crate) fn touch(path: &Path) {
+    use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, utimensat};
+    let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else { return };
+    #[allow(clippy::useless_conversion, reason = "a narrower type on some targets")]
+    let now = Timespec {
+        tv_sec: i64::try_from(now.as_secs()).unwrap_or(i64::MAX),
+        tv_nsec: i64::from(now.subsec_nanos()).try_into().unwrap_or(0),
+    };
+    let _ = utimensat(CWD, path, &Timestamps { last_access: now, last_modification: now }, AtFlags::empty());
+}
+
 #[cfg(unix)]
 fn unix(src: &Path, dst: &Path, meta: &Metadata, link: bool) {
     use std::os::unix::fs::{MetadataExt, PermissionsExt, lchown};

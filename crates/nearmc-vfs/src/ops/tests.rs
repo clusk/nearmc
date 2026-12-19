@@ -393,12 +393,12 @@ fn a_cancelled_copy_leaves_no_partial_file() {
     let control = Control::default();
     let mut ui = Script { cancel_after: Some((1, &control)), ..Script::default() };
     let report = transfer(&[path], &dir.path().join("copy"), false, copy_options(), &control, &mut ui);
-    let copy = dir.path().join("copy");
-    if report.cancelled {
-        assert!(!copy.exists(), "the partial copy was removed");
-    } else {
-        // A clone copies everything at once.
-        assert_eq!(fs::metadata(copy).unwrap().len(), len);
+    assert!(report.cancelled);
+    // Cancelled in the middle, nothing is left. A clone (btrfs, APFS)
+    // copies everything at once, before the cancel comes: then the copy
+    // is whole.
+    if let Ok(copy) = fs::metadata(dir.path().join("copy")) {
+        assert_eq!(copy.len(), len, "a partial copy was left");
     }
 }
 

@@ -33,6 +33,8 @@ pub(crate) fn copy_new(ctx: &mut Ctx<'_>, src: &Path, dst: &Path, preserve: bool
         ctx.add_bytes(len);
         if preserve {
             meta::apply(src, dst, &meta, false);
+        } else {
+            meta::touch(dst);
         }
         return Ok(());
     }

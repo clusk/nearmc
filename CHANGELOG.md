@@ -8,6 +8,8 @@ verze se řídí [sémantickým verzováním](https://semver.org/lang/cs/).
 ### Opraveno
 - macOS: panel po prvním příkazu nepřejde z `/var/…` na `/private/var/…`
   (shell dostane cestu tak, jak ji zná panel).
+- macOS: kopie bez zachování atributů dostane vlastní čas. Klon
+  (`clonefile`) do ní dřív přenesl čas zdroje.
 - Windows: sloupec práv ukazuje `rw-r--r--`, u souborů jen pro čtení
   `r--r--r--`, místo `rwxrwxrwx` u všeho.
 - CI: testy na Windows a macOS doběhnou všechny, i když některý selže.
