@@ -46,6 +46,24 @@ fn view_index<'de, D: Deserializer<'de>>(deserializer: D) -> Result<usize, D::Er
     })
 }
 
+/// What to do with files matching `masks`. Each command runs in the shell
+/// with macros: `%f` file name, `%p` full path, `%d` directory, `%n` name
+/// without extension, `%s` the selected files (else the current one), `%%`
+/// a percent sign; names come quoted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Association {
+    pub masks: String,
+    /// Enter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<String>,
+    /// F3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<String>,
+    /// F4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -62,6 +80,9 @@ pub struct Config {
     pub views: Vec<ViewSpec>,
     /// File colors by mask; the first matching rule wins.
     pub highlight: Vec<Highlight>,
+    /// Commands for Enter, F3 and F4 by mask; the first rule that matches
+    /// and has the command wins.
+    pub associations: Vec<Association>,
 }
 
 impl Default for Config {
@@ -75,6 +96,7 @@ impl Default for Config {
             right: PanelConfig::default(),
             views: ViewSpec::defaults(),
             highlight: Highlight::defaults(),
+            associations: Vec::new(),
         }
     }
 }
@@ -136,6 +158,20 @@ mod tests {
         assert_eq!(Config::load(&path), Config::default());
         std::fs::write(&path, "palette = \"light\"").unwrap();
         assert_eq!(Config::load(&path).palette, PaletteKind::Light);
+    }
+
+    #[test]
+    fn associations() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[[associations]]\nmasks = \"*.png\"\nopen = \"feh %f\"\n").unwrap();
+        let config = Config::load(&path);
+        assert_eq!(
+            config.associations,
+            [Association { masks: "*.png".into(), open: Some("feh %f".into()), view: None, edit: None }]
+        );
+        config.save(&path).unwrap();
+        assert_eq!(Config::load(&path), config);
     }
 
     #[test]

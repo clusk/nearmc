@@ -1,0 +1,16 @@
+[package]
+name = "nearmc-shell"
+description = "nearmc's long-lived shell: an interactive shell in a pseudo-terminal that reports its prompt and directory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+portable-pty.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

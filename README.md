@@ -46,11 +46,25 @@ stylu lynx: `→` vstoupí do adresáře, `←` vrátí o úroveň výš.
   `F8` přesunout do koše, `Shift+Del` smazat trvale.
 - `F3` a `F4` otevřou soubor v `$PAGER` a `$EDITOR`. `Enter` otevře soubor
   výchozí aplikací, ve WSL aplikací z Windows.
+- **Asociace souborů:** pro masky jako `*.png` nebo `*.md` jde v configu
+  nastavit vlastní příkaz pro `Enter`, `F3` a `F4`.
 
-**Příkazová řádka**
-- Příkazy jdou do `$SHELL`, `cd` mění adresář panelu. `Ctrl+O` ukáže výstup.
-- Historie: `Ctrl+E`/`Ctrl+X`, seznam přes `Alt+F8`.
+**Příkazová řádka a shell**
+- **Trvalý shell** (bash nebo zsh): za panely běží jeden shell po celou dobu,
+  takže proměnné, aliasy, funkce i historie přežívají mezi příkazy.
+  Načte se vaše `~/.bashrc` nebo `~/.zshrc`.
+- **`Ctrl+O`** schová panely a ukáže shell, i s výstupem dřívějších příkazů.
+  Dá se v něm normálně pracovat, `Ctrl+O` na prázdném promptu vrátí panely.
+- **Adresář se synchronizuje oběma směry:** příkaz z panelů běží v adresáři
+  panelu a po `cd` v shellu přejde panel za ním. Když shell do adresáře
+  panelu nemůže, příkaz se nespustí a nearmc řekne proč.
+- Interaktivní programy (`htop`, `vim`, `less`, `ssh`…) běží přímo v terminálu.
+  Po skončení příkazu se panely vrátí samy.
+- Historie: `Ctrl+E`/`Ctrl+X`. **`Alt+F8` hledá psaním (fuzzy)**: `crgts`
+  najde `cargo test --workspace`.
 - `Ctrl+Enter` (nebo `Ctrl+J`) vloží název pod kurzorem, `Ctrl+F` celou cestu.
+- Jiné shelly (fish, sh…) a Windows zatím spouštějí každý příkaz zvlášť
+  přes `$SHELL -c`.
 
 **Vzhled**
 - 5 stylů čar: moderní, minimalistický, tučný, okrajový a FAR klasik.
@@ -67,8 +81,10 @@ stylu lynx: `→` vstoupí do adresáře, `←` vrátí o úroveň výš.
 | FAR klasik: dvojité čáry, modrá paleta, střední režim se dvěma sloupci | Světlá paleta, tučné čáry, filtr `[*.md,*.toml…]`, režimy přípony a vlastníci |
 | ![Rychlé hledání Alt+písmeno](docs/img/quick-search.png) | ![Dialog kopírování](docs/img/copy.png) |
 | Rychlé hledání `Alt+písmeno`, minimalistický styl bez rámečků | Kopírování tří vybraných souborů do druhého panelu, okrajový styl |
-| ![Menu umístění s oblíbenými adresáři](docs/img/locations.png) | |
-| `Alt+F1`: disky a oblíbené adresáře s klávesami 1–9 | |
+| ![Menu umístění s oblíbenými adresáři](docs/img/locations.png) | ![Fuzzy hledání v historii příkazů](docs/img/history.png) |
+| `Alt+F1`: disky a oblíbené adresáře s klávesami 1–9 | `Alt+F8`: historie příkazů, `crg` najde oba příkazy s cargem |
+| ![Trvalý shell za Ctrl+O](docs/img/shell.png) | |
+| `Ctrl+O`: trvalý shell; alias a proměnná z dřívějších příkazů pořád platí, po `cd src` přejde panel za shellem | |
 
 ## Instalace
 
@@ -138,6 +154,16 @@ widths = "0,8,8,5"                    # DM/DC/DA změněno/vytvořeno/přístup,
 [[highlight]]                         # první vyhovující pravidlo vyhrává
 masks = "*.rs,*.toml"
 color = "#f0a050"                     # nebo role palety: archive, media, doc, code…
+
+[[associations]]                      # Enter, F3 a F4 podle masky
+masks = "*.png,*.jpg,*.webp"
+open = "feh %f"                       # %f název, %p celá cesta, %d adresář,
+view = "chafa %p"                     # %n název bez přípony, %s vybrané
+                                      # soubory, %% znak %
+[[associations]]
+masks = "*.md"
+view = "glow -p %f"                   # co pravidlo nemá, dodá další pravidlo
+edit = "code %f"                      # nebo výchozí chování
 ```
 
 ## Plán vývoje
@@ -145,9 +171,9 @@ color = "#f0a050"                     # nebo role palety: archive, media, doc, c
 - [x] **Fáze 1:** kostra, dva panely, rychlé hledání, základní operace (v0.1.0)
 - [x] **Fáze 2:** plnohodnotné panely: režimy zobrazení, filtr, sledování změn,
       oblíbené, zvýrazňování, ikony (v0.2.0)
-- [ ] **Fáze 3:** příkazová řádka a vestavěný terminál: trvalý shell za
-      `Ctrl+O`, synchronizace adresáře mezi shellem a panelem, interaktivní
-      programy uvnitř, chytrá historie, asociace souborů *(právě probíhá)*
+- [x] **Fáze 3:** příkazová řádka a shell: trvalý shell za `Ctrl+O`,
+      synchronizace adresáře mezi shellem a panelem, interaktivní programy,
+      fuzzy historie, asociace souborů (v0.3.0)
 - [ ] **Fáze 4:** souborové operace naplno: dialogy konfliktů a chyb
       („pro všechny“), zachování vlastníka, časů a xattr, řídké soubory,
       rychlá kopie (reflink), pauza a odhad času
@@ -188,6 +214,7 @@ cargo fmt --all
 | `nearmc-vfs` | souborové systémy, operace se soubory, sledování změn |
 | `nearmc-ui` | vykreslování do bufferu, témata, dialogy |
 | `nearmc-app` | logika aplikace, nezávislá na frontendu |
+| `nearmc-shell` | trvalý shell v pseudoterminálu, prompt hook pro bash a zsh |
 | `nearmc-tui` | terminálový frontend (crossterm) |
 
 Kód nepoužívá `unsafe` a clippy běží v přísném režimu (`unwrap` i `expect`

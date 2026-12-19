@@ -374,6 +374,16 @@ Hotovo (crates `nearmc-core`, `nearmc-vfs`, `nearmc-ui`, `nearmc-app`, `nearmc-t
 - **Výkon** (100 500 položek, release): načtení 270 ms na pozadí; výpis 46 ms, obnovení 37 ms, řazení podle přípony 44 ms, filtr 24 ms, snímek 1,5 ms. Lazy `stat` zatím není potřeba.
 - Menu: horké klávesy, první písmeno hledá od začátku.
 
+**Fáze 3 (Příkazová řádka a shell) – hotovo v TUI (v0.3.0):**
+- Nová crate **`nearmc-shell`**: jeden interaktivní shell v PTY (`portable-pty`) po celou dobu běhu. Start-up soubory v dočasném adresáři nejdřív načtou uživatelův `~/.bashrc` (bash přes `--rcfile`) nebo `~/.zshrc` (zsh přes `ZDOTDIR`), pak přidají **prompt hook**: před každým promptem vypíše soukromou sekvenci `ESC ] 6973 ; status ; cwd BEL`. Vlastní číslo OSC se nebije s OSC 7/133, které používají terminály a prompt témata. Skener sekvenci vyřízne z výstupu, i když přijde rozdělená do více čtení.
+- **Předávání terminálu:** panely jsou na alternativní obrazovce, shell vlastní hlavní obrazovku. Výstup shellu jde do skutečného terminálu bajt po bajtu a klávesy (raw stdin přes `poll`) do PTY, takže emulaci dělá sám terminál: barvy, celoobrazovkové programy, scrollback. Zatímco jsou vidět panely, výstup shellu čeká v bufferu (max 4 MB).
+- **Synchronizace adresáře:** před příkazem z panelů se shell přepne do adresáře panelu (` cd -- '…'`, mezera na začátku = mimo historii díky `HISTCONTROL=ignorespace` / `HIST_IGNORE_SPACE`). To proběhne ještě za zobrazených panelů. Když po `cd` hook nehlásí správný adresář, příkaz se nespustí a panely ukážou chybu. Po návratu jde aktivní panel za adresářem shellu.
+- Rozepsaný řádek v shellu se před příkazem z panelů smaže (`Ctrl+E Ctrl+U`, výchozí emacs klávesy bashe i zsh).
+- Shell se spustí hned se startem nearmc. Když nemůže do adresáře panelu, startuje v `$HOME`. Po `exit` se při dalším příkazu spustí nový.
+- **Asociace souborů** `[[associations]]` (masky → `open`/`view`/`edit`, makra `%f %p %d %n %s %%`). Bere se první pravidlo, které má danou akci, jinak výchozí chování.
+- **Fuzzy historie `Alt+F8`** přes `nucleo-matcher`: menu umí režim filtrování, nejlepší shody nahoře, šířka okna se při psaní nemění.
+- **Zatím chybí:** fish a PowerShell (fish není ve vývojovém prostředí, pwsh patří k Windows), trvalý shell na Windows (ConPTY), uložení historie příkazů mezi spuštěními, vnořené shelly (`bash` uvnitř, `ssh`) hook nemají, takže z nich `Ctrl+O` nevrací. Musí se nejdřív ukončit, stejně jako v MC.
+
 Z fáze 2 zbývá jen to, co terminál neumí: KeyBar podle držených modifikátorů a drag & drop přijdou s GPU frontendem.
 
 Zbývá z fází 1, 3 a 4: dialogy konfliktů a chyb, zachování vlastníka a xattr, persistentní shell v PTY, asociace souborů, CI matice.
@@ -408,7 +418,7 @@ Zbývá z fází 1, 3 a 4: dialogy konfliktů a chyb, zachování vlastníka a x
 
 ### Fáze 3: Příkazová řádka a vestavěný terminál (≈3 týdny)
 - Příkazová řádka s promptem, editací, historií (fuzzy přes nucleo) a vkládáním jmen a cest.
-- **`Ctrl+O` = skutečný terminál** (kód zkopírovaný z `uwterm-terminal`):
+- **`Ctrl+O` = skutečný terminál** (nakonec bez kódu z `uwterm`: emulaci dělá sám terminál, nearmc jen předává bajty):
   - persistentní shell v PTY;
   - synchronizace adresáře shell ↔ panel přes prompt hook (bash, zsh, fish, pwsh);
   - interaktivní programy běží uvnitř.

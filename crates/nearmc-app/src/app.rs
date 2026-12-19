@@ -11,13 +11,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use nearmc_core::format::{self, plural};
-use nearmc_core::{Entry, Panel, SortKey, ViewSpec};
+use nearmc_core::{Entry, MaskSet, Panel, SortKey, ViewSpec};
 use nearmc_ui::dialog::{self, ConfirmDialog, InputDialog, Menu, MenuItem, ProgressView, TextView};
 use nearmc_ui::panel::{self as panel_ui, Geometry};
 use nearmc_ui::{Buffer, IconSet, LineStyle, PaletteKind, Rect, TextField, Theme, draw};
 use nearmc_vfs::{DirWatcher, LocalFs, Vfs, mounts, ops};
 
-use crate::config::{Config, PanelConfig};
+use crate::config::{Association, Config, PanelConfig};
 use crate::help;
 use crate::keys::{Key, KeyCode, Mouse, MouseKind};
 
@@ -33,8 +33,11 @@ pub enum Request {
         command: String,
         cwd: PathBuf,
     },
-    /// Show the terminal's own screen (output of earlier commands).
-    UserScreen,
+    /// Show the shell's screen (output of earlier commands); the shell
+    /// should be in `cwd`.
+    UserScreen {
+        cwd: PathBuf,
+    },
     View(PathBuf),
     Edit(PathBuf),
     /// Open with the system's default application.
@@ -168,6 +171,8 @@ pub struct App {
     /// Settings as loaded (views, highlighting, favorites…).
     config: Config,
     views: Vec<ViewSpec>,
+    /// File associations with their masks compiled.
+    associations: Vec<(MaskSet, Association)>,
     watcher: DirWatcher,
     /// Pending auto-refresh per panel: first and last change seen.
     changed: [Option<(Instant, Instant)>; 2],
@@ -179,6 +184,7 @@ impl App {
         let config = options.config_path.as_deref().map_or_else(Config::default, Config::load);
         let (tx, rx) = mpsc::channel();
         let views = config.views.clone();
+        let associations = config.associations.iter().map(|a| (MaskSet::new(&a.masks), a.clone())).collect();
         let mut panels = [Panel::new(options.left.clone()), Panel::new(options.right.clone())];
         for (panel, cfg) in panels.iter_mut().zip([&config.left, &config.right]) {
             let view = cfg.view.min(views.len().saturating_sub(1));
@@ -224,6 +230,7 @@ impl App {
             config_path: options.config_path,
             config,
             views,
+            associations,
             watcher,
             changed: [None, None],
         };
@@ -596,7 +603,7 @@ impl App {
             KeyCode::F(2) if alt => self.location_menu(1),
             KeyCode::F(12) if alt => self.dir_history_menu(),
             KeyCode::F(8) if alt => self.command_history_menu(),
-            KeyCode::Char('o') if ctrl => return Some(Request::UserScreen),
+            KeyCode::Char('o') if ctrl => return Some(Request::UserScreen { cwd: self.panels[a].path.clone() }),
             KeyCode::Insert if plain => {
                 self.panels[a].toggle_current();
                 self.panels[a].move_cursor(1);
@@ -780,10 +787,13 @@ impl App {
             KeyCode::Home => menu.home(),
             KeyCode::End => menu.end(),
             KeyCode::Enter => {
-                if let Some(Layer::Menu(menu, purpose)) = self.layers.pop() {
-                    return self.on_menu(menu.selected, purpose);
+                let index = menu.original(menu.selected)?;
+                if let Some(Layer::Menu(_, purpose)) = self.layers.pop() {
+                    return self.on_menu(index, purpose);
                 }
             }
+            KeyCode::Backspace if menu.is_filterable() => menu.backspace(),
+            KeyCode::Char(c) if !ctrl && menu.is_filterable() => menu.type_char(c),
             KeyCode::Insert if location.is_some() => {
                 if let Some((side, _)) = location {
                     self.layers.pop();
@@ -875,6 +885,8 @@ impl App {
         if entry.is_dir_like() {
             self.load(a, path, None);
             None
+        } else if let Some(request) = self.associated(&entry, Action::Open) {
+            Some(request)
         } else if entry.is_executable() {
             Some(Request::Shell { command: format!("./{}", quote(&entry.display)), cwd: panel.path.clone() })
         } else {
@@ -945,6 +957,25 @@ impl App {
         self.reload(1);
     }
 
+    /// Shows an error from the frontend in a message box.
+    pub fn notify(&mut self, title: &str, lines: Vec<String>) {
+        self.message(title, lines);
+    }
+
+    /// Back from the shell, which is now in `cwd` (if it said so): the
+    /// active panel follows it there, the other one is refreshed.
+    pub fn after_shell(&mut self, cwd: Option<&Path>) {
+        let a = self.active;
+        match cwd {
+            Some(dir) if dir != self.panels[a].path && dir.is_dir() => {
+                let dir = dir.to_path_buf();
+                self.load(a, dir, None);
+                self.reload(1 - a);
+            }
+            _ => self.after_external(),
+        }
+    }
+
     fn history_step(&mut self, back: bool) {
         if self.history.is_empty() {
             return;
@@ -982,7 +1013,7 @@ impl App {
         if entry.is_dir_like() {
             return None;
         }
-        Some(Request::View(panel.path.join(&entry.name)))
+        self.associated(entry, Action::View).or_else(|| Some(Request::View(panel.path.join(&entry.name))))
     }
 
     fn edit_current(&mut self) -> Option<Request> {
@@ -991,7 +1022,20 @@ impl App {
         if entry.is_dir_like() {
             return None;
         }
-        Some(Request::Edit(panel.path.join(&entry.name)))
+        self.associated(entry, Action::Edit).or_else(|| Some(Request::Edit(panel.path.join(&entry.name))))
+    }
+
+    /// The command an association gives `entry` for `action`, macros expanded.
+    fn associated(&self, entry: &Entry, action: Action) -> Option<Request> {
+        let template = self.associations.iter().filter(|(masks, _)| masks.matches(&entry.display)).find_map(
+            |(_, a)| match action {
+                Action::Open => a.open.as_ref(),
+                Action::View => a.view.as_ref(),
+                Action::Edit => a.edit.as_ref(),
+            },
+        )?;
+        let panel = &self.panels[self.active];
+        Some(Request::Shell { command: expand(template, panel, entry), cwd: panel.path.clone() })
     }
 
     // ---- dialogs -----------------------------------------------------------
@@ -1264,7 +1308,8 @@ impl App {
             return self.message_with("Historie příkazů", vec!["Zatím žádné příkazy.".to_string()], false);
         }
         let items = commands.iter().map(|c| MenuItem::new(c.clone(), "")).collect();
-        self.layers.push(Layer::Menu(Menu::new("Historie příkazů", items), MenuPurpose::CommandHistory(commands)));
+        let menu = Menu::new("Historie příkazů", items).filterable();
+        self.layers.push(Layer::Menu(menu, MenuPurpose::CommandHistory(commands)));
     }
 
     fn options_menu(&mut self) {
@@ -1483,6 +1528,46 @@ fn normalize(path: &Path) -> PathBuf {
 }
 
 /// Quotes a name for the shell when needed.
+/// What a file association is asked for.
+#[derive(Clone, Copy, Debug)]
+enum Action {
+    Open,
+    View,
+    Edit,
+}
+
+/// Fills in an association's macros (see [`Association`]).
+fn expand(template: &str, panel: &Panel, entry: &Entry) -> String {
+    let mut out = String::with_capacity(template.len() + 32);
+    let mut chars = template.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('f') => out.push_str(&quote(&entry.display)),
+            Some('p') => out.push_str(&quote(&panel.path.join(&entry.name).to_string_lossy())),
+            Some('d') => out.push_str(&quote(&panel.path.to_string_lossy())),
+            Some('n') => {
+                let stem = Path::new(&entry.display).file_stem().map(|s| s.to_string_lossy().into_owned());
+                out.push_str(&quote(&stem.unwrap_or_else(|| entry.display.clone())));
+            }
+            Some('s') => {
+                let names: Vec<String> = panel.targets().iter().map(|e| quote(&e.display)).collect();
+                out.push_str(&names.join(" "));
+            }
+            // `%%`, and a lone `%` at the end.
+            Some('%') | None => out.push('%'),
+            Some(other) => {
+                out.push('%');
+                out.push(other);
+            }
+        }
+    }
+    out
+}
+
 fn quote(text: &str) -> String {
     let safe = |c: char| c.is_alphanumeric() || "._-/+=:,@%".contains(c);
     if !text.is_empty() && text.chars().all(safe) {
@@ -1576,6 +1661,108 @@ mod tests {
         std::fs::write(dir.path().join("notes.txt"), b"hello").unwrap();
         std::fs::write(dir.path().join("readme.md"), b"# hi").unwrap();
         dir
+    }
+
+    /// Moves the cursor of the active panel to `name`.
+    fn focus(app: &mut App, name: &str) {
+        press(app, KeyCode::Home, Mods::NONE);
+        for _ in 0..20 {
+            if app.panels[app.active].current().is_some_and(|e| e.display == name) {
+                return;
+            }
+            press(app, KeyCode::Down, Mods::NONE);
+        }
+        panic!("{name} not in the panel");
+    }
+
+    #[test]
+    fn file_associations() {
+        let dir = fixture();
+        std::fs::write(dir.path().join("my notes.md"), b"x").unwrap();
+        let config = tempfile::tempdir().unwrap();
+        let config_path = config.path().join("config.toml");
+        std::fs::write(
+            &config_path,
+            r#"
+[[associations]]
+masks = "*.md"
+open = "glow %f && echo 100%% %n"
+view = "bat %p"
+
+[[associations]]
+masks = "*.txt,*.md"
+edit = "vim %s -- %d"
+"#,
+        )
+        .unwrap();
+        let mut app = App::new(Options {
+            left: dir.path().to_path_buf(),
+            right: dir.path().to_path_buf(),
+            config_path: Some(config_path),
+            waker: None,
+        });
+        settle(&mut app);
+        let shell = |command: String| Some(Request::Shell { command, cwd: dir.path().to_path_buf() });
+        let d = quote(&dir.path().to_string_lossy());
+
+        focus(&mut app, "my notes.md");
+        assert_eq!(
+            press(&mut app, KeyCode::Enter, Mods::NONE).request,
+            shell("glow 'my notes.md' && echo 100% 'my notes'".into())
+        );
+        let full = quote(&dir.path().join("my notes.md").to_string_lossy());
+        assert_eq!(press(&mut app, KeyCode::F(3), Mods::NONE).request, shell(format!("bat {full}")));
+        // F4 comes from the second rule; %s is the current file without a selection…
+        assert_eq!(press(&mut app, KeyCode::F(4), Mods::NONE).request, shell(format!("vim 'my notes.md' -- {d}")));
+        // …and the selected files with one.
+        focus(&mut app, "notes.txt");
+        press(&mut app, KeyCode::Insert, Mods::NONE);
+        focus(&mut app, "readme.md");
+        press(&mut app, KeyCode::Insert, Mods::NONE);
+        assert_eq!(
+            press(&mut app, KeyCode::F(4), Mods::NONE).request,
+            shell(format!("vim notes.txt readme.md -- {d}"))
+        );
+        // No rule for viewing .txt: the built-in way.
+        focus(&mut app, "notes.txt");
+        assert_eq!(
+            press(&mut app, KeyCode::F(3), Mods::NONE).request,
+            Some(Request::View(dir.path().join("notes.txt")))
+        );
+    }
+
+    #[test]
+    fn fuzzy_command_history() {
+        let dir = fixture();
+        let mut app = app_in(dir.path());
+        for command in ["cargo build --release", "git status", "cargo test --workspace"] {
+            type_text(&mut app, command);
+            assert!(matches!(press(&mut app, KeyCode::Enter, Mods::NONE).request, Some(Request::Shell { .. })));
+        }
+        press(&mut app, KeyCode::F(8), Mods::ALT);
+        type_text(&mut app, "crgbld");
+        let text = screen(&mut app);
+        assert!(text.contains("crgbld") && !text.contains("git status"), "{text}");
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        assert_eq!(app.cmdline.text(), "cargo build --release");
+    }
+
+    #[test]
+    fn the_panel_follows_the_shell() {
+        let dir = fixture();
+        let mut app = app_in(dir.path());
+        assert_eq!(
+            press(&mut app, KeyCode::Char('o'), Mods::CTRL).request,
+            Some(Request::UserScreen { cwd: dir.path().to_path_buf() })
+        );
+        app.after_shell(Some(&dir.path().join("beta")));
+        settle(&mut app);
+        assert_eq!(app.panels[app.active].path, dir.path().join("beta"));
+        // A shell that went nowhere (or somewhere gone) leaves the panel be.
+        app.after_shell(Some(&dir.path().join("gone")));
+        app.after_shell(None);
+        settle(&mut app);
+        assert_eq!(app.panels[app.active].path, dir.path().join("beta"));
     }
 
     #[test]

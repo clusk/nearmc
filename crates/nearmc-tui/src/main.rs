@@ -2,6 +2,9 @@
 //! its buffer with ratatui and hands the terminal to shells, pagers and
 //! editors when asked.
 
+#[cfg(unix)]
+mod shell;
+
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -77,14 +80,17 @@ fn run(terminal: &mut DefaultTerminal, left: PathBuf, right: PathBuf, enhanced: 
     // Background threads flag news; the loop polls often enough to notice.
     let woken = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&woken);
-    let mut app = App::new(Options {
-        left,
-        right,
-        config_path: Config::default_path(),
-        waker: Some(Arc::new(move || flag.store(true, Ordering::Relaxed))),
-    });
+    let waker: Arc<dyn Fn() + Send + Sync> = Arc::new(move || flag.store(true, Ordering::Relaxed));
+    // The shell starts at once, so the first command need not wait for it.
+    #[cfg(unix)]
+    let mut shell = shell::Shell::new(&left, Some(Arc::clone(&waker)));
+    #[cfg(not(unix))]
+    let mut shell = ();
+    let mut app = App::new(Options { left, right, config_path: Config::default_path(), waker: Some(waker) });
     let mut dirty = true;
     loop {
+        #[cfg(unix)]
+        shell.poll();
         if woken.swap(false, Ordering::Relaxed) | app.poll() {
             app.poll();
             dirty = true;
@@ -127,44 +133,85 @@ fn run(terminal: &mut DefaultTerminal, left: PathBuf, right: PathBuf, enhanced: 
             _ => None,
         };
         let Some(request) = request else { continue };
-        match request {
-            Request::Quit => break,
-            Request::Shell { command, cwd } => {
-                suspended(terminal, enhanced, || {
-                    println!("{command}");
-                    shell(&command, &cwd);
-                })?;
-                app.after_external();
-            }
-            Request::UserScreen => {
-                suspended(terminal, enhanced, || {
-                    // Wait for any key on the terminal's own screen.
-                    let _ = ratatui::crossterm::terminal::enable_raw_mode();
-                    while let Ok(ev) = event::read() {
-                        if matches!(ev, Event::Key(k) if k.kind == KeyEventKind::Press) {
-                            break;
-                        }
-                    }
-                    let _ = ratatui::crossterm::terminal::disable_raw_mode();
-                })?;
-            }
-            Request::View(path) => {
-                let pager = std::env::var("PAGER").unwrap_or_else(|_| "less".into());
-                suspended(terminal, enhanced, || program(&pager, &path))?;
-            }
-            Request::Edit(path) => {
-                let editor = std::env::var("VISUAL")
-                    .or_else(|_| std::env::var("EDITOR"))
-                    .unwrap_or_else(|_| if which("mcedit") { "mcedit".into() } else { "nano".into() });
-                suspended(terminal, enhanced, || program(&editor, &path))?;
-                app.after_external();
-            }
-            Request::Open(path) => open(&path),
+        if !fulfil(request, terminal, enhanced, &mut app, &mut shell)? {
+            break;
         }
         dirty = true;
     }
     let _ = app.save_config();
     Ok(())
+}
+
+/// The long-lived shell: only on Unix so far.
+#[cfg(unix)]
+type Shell = shell::Shell;
+#[cfg(not(unix))]
+type Shell = ();
+
+/// Does what the app asked for; `false` means quit.
+fn fulfil(
+    request: Request,
+    terminal: &mut DefaultTerminal,
+    enhanced: bool,
+    app: &mut App,
+    shell: &mut Shell,
+) -> Result<bool> {
+    #[cfg(not(unix))]
+    let () = *shell;
+    match request {
+        Request::Quit => return Ok(false),
+        Request::Shell { command, cwd } => {
+            #[cfg(unix)]
+            if shell.usable(&cwd) {
+                if let Err(error) = shell.prepare(&cwd) {
+                    app.notify("Příkaz se nespustil", error.lines().map(String::from).collect());
+                    return Ok(true);
+                }
+                let visit = handed_over(terminal, enhanced, || shell.visit(Some(&command)))?;
+                app.after_shell(visit.cwd.as_deref());
+                return Ok(true);
+            }
+            suspended(terminal, enhanced, || {
+                println!("{command}");
+                run_once(&command, &cwd);
+            })?;
+            app.after_external();
+        }
+        Request::UserScreen { cwd } => {
+            #[cfg(unix)]
+            if shell.usable(&cwd) {
+                // Where it cannot follow the panel, it shows why.
+                let _ = shell.prepare(&cwd);
+                let visit = handed_over(terminal, enhanced, || shell.visit(None))?;
+                app.after_shell(visit.cwd.as_deref());
+                return Ok(true);
+            }
+            let _ = cwd;
+            suspended(terminal, enhanced, || {
+                // Wait for any key on the terminal's own screen.
+                let _ = ratatui::crossterm::terminal::enable_raw_mode();
+                while let Ok(ev) = event::read() {
+                    if matches!(ev, Event::Key(k) if k.kind == KeyEventKind::Press) {
+                        break;
+                    }
+                }
+                let _ = ratatui::crossterm::terminal::disable_raw_mode();
+            })?;
+        }
+        Request::View(path) => {
+            let pager = std::env::var("PAGER").unwrap_or_else(|_| "less".into());
+            suspended(terminal, enhanced, || program(&pager, &path))?;
+        }
+        Request::Edit(path) => {
+            let editor = std::env::var("VISUAL")
+                .or_else(|_| std::env::var("EDITOR"))
+                .unwrap_or_else(|_| if which("mcedit") { "mcedit".into() } else { "nano".into() });
+            suspended(terminal, enhanced, || program(&editor, &path))?;
+            app.after_external();
+        }
+        Request::Open(path) => open(&path),
+    }
+    Ok(true)
 }
 
 fn draw(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
@@ -176,6 +223,22 @@ fn draw(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
         }
     })?;
     Ok(())
+}
+
+/// Gives the screen and keys to the shell (raw mode stays: the shell's own
+/// pseudo-terminal does the line editing) and takes them back.
+#[cfg(unix)]
+fn handed_over(
+    terminal: &mut DefaultTerminal,
+    enhanced: bool,
+    visit: impl FnOnce() -> io::Result<shell::Visit>,
+) -> Result<shell::Visit> {
+    teardown_terminal(enhanced);
+    let visit = visit();
+    execute!(io::stdout(), ratatui::crossterm::terminal::EnterAlternateScreen).context("back to the panels")?;
+    setup_terminal();
+    terminal.clear().context("redraw after the shell")?;
+    Ok(visit.unwrap_or(shell::Visit { cwd: None }))
 }
 
 /// Hands the terminal to `work` (shell, pager, editor) and takes it back.
@@ -190,7 +253,8 @@ fn suspended(terminal: &mut DefaultTerminal, enhanced: bool, work: impl FnOnce()
     Ok(())
 }
 
-fn shell(command: &str, cwd: &Path) {
+/// Without the long-lived shell: one `$SHELL -c` per command.
+fn run_once(command: &str, cwd: &Path) {
     let sh = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
     match Command::new(&sh).arg("-c").arg(command).current_dir(cwd).status() {
         Ok(status) if !status.success() => {

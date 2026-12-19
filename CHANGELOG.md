@@ -5,6 +5,30 @@ verze se řídí [sémantickým verzováním](https://semver.org/lang/cs/).
 
 ## [Nevydáno]
 
+## [0.3.0] – 2026-12-19
+
+Fáze 3: příkazová řádka a shell.
+
+### Přidáno
+- **Trvalý shell** (bash, zsh) v pseudoterminálu: proměnné, aliasy a `cd`
+  přežívají mezi příkazy, načte se vlastní `~/.bashrc` nebo `~/.zshrc`.
+- `Ctrl+O` ukáže shell i s výstupem dřívějších příkazů. Dá se v něm
+  pracovat, `Ctrl+O` na prázdném promptu vrátí panely.
+- Adresář se synchronizuje oběma směry. Příkaz z panelů běží v adresáři
+  panelu, po `cd` v shellu panel přejde za ním. Když shell do adresáře
+  nemůže, příkaz se nespustí a ukáže se proč.
+- Interaktivní programy (`vim`, `less`, `htop`, `ssh`…) běží přímo
+  v terminálu. Po skončení příkazu se panely vrátí samy.
+- **Asociace souborů** v configu (`[[associations]]`): vlastní příkaz pro
+  `Enter`, `F3` a `F4` podle masky, s makry `%f %p %d %n %s %%`.
+- **`Alt+F8` hledá v historii psaním** (fuzzy, nejlepší shody nahoře).
+
+### Změněno
+- Rozepsaný řádek v shellu se před příkazem z panelů smaže, takže se
+  příkazy neslepí.
+- Jiné shelly než bash a zsh a Windows dál spouštějí každý příkaz zvlášť
+  přes `$SHELL -c`.
+
 ## [0.2.0] – 2026-12-19
 
 Fáze 2: plnohodnotné panely.
@@ -44,6 +68,7 @@ První funkční prototyp v terminálu.
 - Menu umístění s disky (ve WSL `C:`, `D:`…), historie adresářů, myš.
 - Pět stylů čar a tři palety, nápověda `F1`, uložení nastavení.
 
-[Nevydáno]: https://github.com/clusk/nearmc/compare/v0.2.0...HEAD
+[Nevydáno]: https://github.com/clusk/nearmc/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/clusk/nearmc/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/clusk/nearmc/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/clusk/nearmc/releases/tag/v0.1.0

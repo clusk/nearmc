@@ -176,6 +176,15 @@ impl MenuItem {
     }
 }
 
+/// Typing filters the items (fuzzy, best matches first).
+#[derive(Clone, Debug)]
+struct Filter {
+    query: String,
+    all: Vec<MenuItem>,
+    /// Original index of each shown item.
+    shown: Vec<usize>,
+}
+
 /// A vertical list to pick from (locations, history, options).
 #[derive(Clone, Debug)]
 pub struct Menu {
@@ -186,12 +195,83 @@ pub struct Menu {
     page: usize,
     /// A letter was typed already: the next one continues from the cursor.
     jumped: bool,
+    filter: Option<Filter>,
 }
 
 impl Menu {
     #[must_use]
     pub fn new(title: &str, items: Vec<MenuItem>) -> Self {
-        Self { title: title.to_string(), items, selected: 0, top: 0, page: 10, jumped: false }
+        Self { title: title.to_string(), items, selected: 0, top: 0, page: 10, jumped: false, filter: None }
+    }
+
+    /// Typing searches (fuzzy) instead of jumping by first letter.
+    #[must_use]
+    pub fn filterable(mut self) -> Self {
+        let shown = (0..self.items.len()).collect();
+        self.filter = Some(Filter { query: String::new(), all: self.items.clone(), shown });
+        self
+    }
+
+    #[must_use]
+    pub const fn is_filterable(&self) -> bool {
+        self.filter.is_some()
+    }
+
+    /// The text typed so far (filterable menus).
+    #[must_use]
+    pub fn query(&self) -> Option<&str> {
+        self.filter.as_ref().map(|f| f.query.as_str())
+    }
+
+    /// The original index of shown item `index` (filtering reorders them).
+    #[must_use]
+    pub fn original(&self, index: usize) -> Option<usize> {
+        match &self.filter {
+            Some(filter) => filter.shown.get(index).copied(),
+            None => (index < self.items.len()).then_some(index),
+        }
+    }
+
+    pub fn type_char(&mut self, c: char) {
+        if let Some(filter) = &mut self.filter {
+            filter.query.push(c);
+            self.refilter();
+        }
+    }
+
+    pub fn backspace(&mut self) {
+        if let Some(filter) = &mut self.filter
+            && filter.query.pop().is_some()
+        {
+            self.refilter();
+        }
+    }
+
+    fn refilter(&mut self) {
+        use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
+        use nucleo_matcher::{Config, Matcher, Utf32Str};
+        let Some(filter) = &mut self.filter else { return };
+        if filter.query.trim().is_empty() {
+            filter.shown = (0..filter.all.len()).collect();
+        } else {
+            let pattern = Pattern::parse(&filter.query, CaseMatching::Ignore, Normalization::Smart);
+            let mut matcher = Matcher::new(Config::DEFAULT);
+            let mut chars = Vec::new();
+            let mut scored: Vec<(u32, usize)> = filter
+                .all
+                .iter()
+                .enumerate()
+                .filter_map(|(i, item)| {
+                    pattern.score(Utf32Str::new(&item.label, &mut chars), &mut matcher).map(|score| (score, i))
+                })
+                .collect();
+            // Best first; equal scores keep the original order.
+            scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            filter.shown = scored.into_iter().map(|(_, i)| i).collect();
+        }
+        self.items = filter.shown.iter().filter_map(|&i| filter.all.get(i).cloned()).collect();
+        self.selected = 0;
+        self.top = 0;
     }
 
     #[must_use]
@@ -248,9 +328,16 @@ impl Menu {
 
     pub fn render(&mut self, buf: &mut Buffer, screen: Rect, theme: &Theme) {
         let c = &theme.colors;
-        let label_w = self.items.iter().map(|i| draw::width(&i.label)).max().unwrap_or(0);
-        let hint_w = self.items.iter().map(|i| draw::width(&i.hint)).max().unwrap_or(0);
-        let content_w = (label_w + if hint_w > 0 { hint_w + 3 } else { 0 }).max(draw::width(&self.title) + 4);
+        // A filtered menu keeps the width of all its items: it does not jump.
+        let every = self.filter.as_ref().map_or(&self.items, |f| &f.all);
+        let label_w = every.iter().map(|i| draw::width(&i.label)).max().unwrap_or(0);
+        let hint_w = every.iter().map(|i| draw::width(&i.hint)).max().unwrap_or(0);
+        let title = match self.query() {
+            Some("") => format!("{} · piš pro hledání", self.title),
+            Some(query) => format!("{} · {query}▏", self.title),
+            None => self.title.clone(),
+        };
+        let content_w = (label_w + if hint_w > 0 { hint_w + 3 } else { 0 }).max(draw::width(&title) + 4);
         let width = u16::try_from(content_w + 10).unwrap_or(u16::MAX).min(screen.width.saturating_sub(4));
         let max_rows = usize::from(screen.height.saturating_sub(6)).max(1);
         let rows = self.items.len().clamp(1, max_rows);
@@ -261,7 +348,7 @@ impl Menu {
             self.top = self.selected + 1 - rows;
         }
         let height = u16::try_from(rows).unwrap_or(1) + 4;
-        let mut inner = dialog_box(buf, screen, width, height, &self.title, theme, false);
+        let mut inner = dialog_box(buf, screen, width, height, &title, theme, false);
         // Menus use the full width inside the frame for the highlight bar.
         inner.x -= 1;
         inner.width += 2;
@@ -420,5 +507,29 @@ mod tests {
         assert_eq!(menu.selected, 0, "wraps around");
         menu.jump('x');
         assert_eq!(menu.selected, 0, "no match keeps the cursor");
+    }
+
+    #[test]
+    fn fuzzy_filtering() {
+        let commands = ["git status", "cargo build --release", "ls -la", "cargo test --workspace", "make"];
+        let mut menu = Menu::new("h", commands.iter().map(|c| MenuItem::new(*c, "")).collect()).filterable();
+        for c in "crgts".chars() {
+            menu.type_char(c);
+        }
+        assert_eq!(menu.items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["cargo test --workspace"]);
+        assert_eq!(menu.original(0), Some(3));
+        menu.backspace();
+        menu.backspace();
+        menu.backspace();
+        // "crg": both cargo commands, in their original order.
+        assert_eq!(menu.original(0), Some(1));
+        assert_eq!(menu.original(1), Some(3));
+        assert_eq!(menu.items.len(), 2);
+        for c in "zzz".chars() {
+            menu.type_char(c);
+        }
+        assert_eq!(menu.items, Vec::<MenuItem>::new());
+        assert_eq!(menu.original(0), None);
+        assert_eq!(Menu::new("x", vec![MenuItem::new("a", "")]).original(0), Some(0));
     }
 }
