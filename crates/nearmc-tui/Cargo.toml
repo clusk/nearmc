@@ -1,0 +1,21 @@
+[package]
+name = "nearmc-tui"
+description = "nearmc in the terminal (crossterm)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "nearmc"
+path = "src/main.rs"
+
+[dependencies]
+nearmc-app.workspace = true
+
+anyhow.workspace = true
+ratatui.workspace = true
+
+[lints]
+workspace = true

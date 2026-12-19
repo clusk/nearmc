@@ -1,0 +1,42 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+authors = ["nearmc contributors"]
+
+[workspace.dependencies]
+nearmc-core = { path = "crates/nearmc-core" }
+nearmc-vfs = { path = "crates/nearmc-vfs" }
+nearmc-ui = { path = "crates/nearmc-ui" }
+nearmc-app = { path = "crates/nearmc-app" }
+
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+ratatui = "0.30"
+ratatui-core = "0.1"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+trash = "5"
+unicode-width = "0.2"
+uzers = "0.12"
+
+# dev
+tempfile = "3"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

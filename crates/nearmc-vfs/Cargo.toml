@@ -1,0 +1,19 @@
+[package]
+name = "nearmc-vfs"
+description = "nearmc file systems: the Vfs trait, the local file system, mount points and file operations"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+nearmc-core.workspace = true
+
+trash.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

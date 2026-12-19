@@ -1,0 +1,382 @@
+//! Dialogs, menus and the screen chrome (command line, key bar).
+
+use ratatui_core::buffer::Buffer;
+use ratatui_core::layout::Rect;
+use ratatui_core::style::Style;
+
+use crate::draw;
+use crate::field::TextField;
+use crate::theme::Theme;
+
+/// Draws the box of a dialog centered in `screen` and returns the content
+/// area inside its frame. FAR style: a padded background with the frame
+/// inset, and a shadow.
+fn dialog_box(
+    buf: &mut Buffer,
+    screen: Rect,
+    width: u16,
+    height: u16,
+    title: &str,
+    theme: &Theme,
+    danger: bool,
+) -> Rect {
+    let c = &theme.colors;
+    let (fg, bg, border) =
+        if danger { (c.danger_fg, c.danger_bg, c.danger_border) } else { (c.dialog_fg, c.dialog_bg, c.dialog_border) };
+    let outer = draw::centered(screen, width, height);
+    draw::shadow(buf, outer);
+    draw::fill(buf, outer, Theme::style(fg, bg));
+    let frame = Rect::new(outer.x + 2, outer.y + 1, outer.width.saturating_sub(4), outer.height.saturating_sub(2));
+    draw::frame(buf, frame, &theme.lines.dialog, Theme::style(border, bg));
+    if !title.is_empty() {
+        let text = format!(" {title} ");
+        let w = u16::try_from(draw::width(&text)).unwrap_or(0).min(frame.width.saturating_sub(2));
+        draw::text(
+            buf,
+            frame.x + (frame.width - w) / 2,
+            frame.y,
+            &text,
+            w,
+            Theme::bold(if danger { border } else { c.dialog_title }, bg),
+        );
+    }
+    Rect::new(frame.x + 2, frame.y + 1, frame.width.saturating_sub(4), frame.height.saturating_sub(2))
+}
+
+/// A text prompt (F7 new directory, F5 target, Shift+F6 rename, masks).
+#[derive(Clone, Debug)]
+pub struct InputDialog {
+    pub title: String,
+    pub prompt: String,
+    pub field: TextField,
+}
+
+impl InputDialog {
+    #[must_use]
+    pub fn new(title: &str, prompt: &str, text: &str) -> Self {
+        Self { title: title.to_string(), prompt: prompt.to_string(), field: TextField::prefilled(text) }
+    }
+
+    /// Returns the cursor position.
+    pub fn render(&self, buf: &mut Buffer, screen: Rect, theme: &Theme) -> (u16, u16) {
+        let c = &theme.colors;
+        let width = screen.width.saturating_sub(8).min(76);
+        let inner = dialog_box(buf, screen, width, 8, &self.title, theme, false);
+        let style = Theme::style(c.dialog_fg, c.dialog_bg);
+        draw::text(buf, inner.x, inner.y, &self.prompt, inner.width, style);
+        let input = Theme::style(c.input_fg, c.input_bg);
+        let fresh = Theme::style(c.focus_fg, c.focus_bg);
+        let cursor_x = self.field.render(buf, inner.x, inner.y + 1, inner.width, input, fresh);
+        let hint = "Enter potvrdit · Esc zrušit";
+        draw::text(
+            buf,
+            inner.x,
+            inner.y + 3,
+            &draw::center(hint, usize::from(inner.width)),
+            inner.width,
+            Theme::style(c.header, c.dialog_bg),
+        );
+        (cursor_x, inner.y + 1)
+    }
+}
+
+/// A question with buttons (delete confirmation, errors).
+#[derive(Clone, Debug)]
+pub struct ConfirmDialog {
+    pub title: String,
+    pub lines: Vec<String>,
+    pub buttons: Vec<String>,
+    pub focus: usize,
+    pub danger: bool,
+}
+
+impl ConfirmDialog {
+    #[must_use]
+    pub fn new(title: &str, lines: Vec<String>, buttons: &[&str], danger: bool) -> Self {
+        Self {
+            title: title.to_string(),
+            lines,
+            buttons: buttons.iter().map(|b| (*b).to_string()).collect(),
+            focus: 0,
+            danger,
+        }
+    }
+
+    /// An error or information with a single OK button.
+    #[must_use]
+    pub fn message(title: &str, lines: Vec<String>, danger: bool) -> Self {
+        Self::new(title, lines, &["OK"], danger)
+    }
+
+    pub fn next(&mut self) {
+        self.focus = (self.focus + 1) % self.buttons.len().max(1);
+    }
+
+    pub fn prev(&mut self) {
+        let n = self.buttons.len().max(1);
+        self.focus = (self.focus + n - 1) % n;
+    }
+
+    /// Index of the button whose label starts with `c` (hot key).
+    #[must_use]
+    pub fn hotkey(&self, c: char) -> Option<usize> {
+        let lower: String = c.to_lowercase().collect();
+        self.buttons.iter().position(|b| b.to_lowercase().starts_with(&lower))
+    }
+
+    pub fn render(&self, buf: &mut Buffer, screen: Rect, theme: &Theme) {
+        let c = &theme.colors;
+        let (fg, bg) = if self.danger { (c.danger_fg, c.danger_bg) } else { (c.dialog_fg, c.dialog_bg) };
+        let buttons: Vec<String> = self.buttons.iter().map(|b| format!("[ {b} ]")).collect();
+        let buttons_w = buttons.iter().map(|b| draw::width(b) + 2).sum::<usize>();
+        let text_w = self.lines.iter().map(|l| draw::width(l)).max().unwrap_or(0);
+        let max_w = usize::from(screen.width.saturating_sub(4));
+        let width = (text_w.max(buttons_w).max(draw::width(&self.title) + 4) + 10).min(max_w);
+        let lines = self.lines.len().min(usize::from(screen.height.saturating_sub(8)));
+        let height = u16::try_from(lines).unwrap_or(0) + 6;
+        let inner =
+            dialog_box(buf, screen, u16::try_from(width).unwrap_or(40), height, &self.title, theme, self.danger);
+        let style = Theme::style(fg, bg);
+        for (i, line) in self.lines.iter().take(lines).enumerate() {
+            let y = inner.y + u16::try_from(i).unwrap_or(0);
+            draw::text(buf, inner.x, y, &draw::center(line, usize::from(inner.width)), inner.width, style);
+        }
+        let y = inner.y + inner.height.saturating_sub(1);
+        let total = u16::try_from(buttons_w).unwrap_or(0);
+        let mut x = inner.x + inner.width.saturating_sub(total) / 2;
+        for (i, label) in buttons.iter().enumerate() {
+            let focused = i == self.focus;
+            let style = if focused { Theme::bold(c.focus_fg, c.focus_bg) } else { Theme::style(fg, bg) };
+            let w = u16::try_from(draw::width(label)).unwrap_or(0);
+            draw::text(buf, x, y, label, w, style);
+            x += w + 2;
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct MenuItem {
+    pub label: String,
+    /// Right-aligned extra text (a path, a key, a check mark).
+    pub hint: String,
+}
+
+impl MenuItem {
+    #[must_use]
+    pub fn new(label: impl Into<String>, hint: impl Into<String>) -> Self {
+        Self { label: label.into(), hint: hint.into() }
+    }
+}
+
+/// A vertical list to pick from (locations, history, options).
+#[derive(Clone, Debug)]
+pub struct Menu {
+    pub title: String,
+    pub items: Vec<MenuItem>,
+    pub selected: usize,
+    top: usize,
+    page: usize,
+}
+
+impl Menu {
+    #[must_use]
+    pub fn new(title: &str, items: Vec<MenuItem>) -> Self {
+        Self { title: title.to_string(), items, selected: 0, top: 0, page: 10 }
+    }
+
+    #[must_use]
+    pub fn with_selected(mut self, index: usize) -> Self {
+        self.selected = index.min(self.items.len().saturating_sub(1));
+        self
+    }
+
+    pub fn move_by(&mut self, delta: isize) {
+        if self.items.is_empty() {
+            return;
+        }
+        self.selected = self.selected.saturating_add_signed(delta).min(self.items.len() - 1);
+    }
+
+    pub fn page_down(&mut self) {
+        self.move_by(isize::try_from(self.page.max(1)).unwrap_or(1));
+    }
+
+    pub fn page_up(&mut self) {
+        self.move_by(-isize::try_from(self.page.max(1)).unwrap_or(1));
+    }
+
+    pub fn home(&mut self) {
+        self.selected = 0;
+    }
+
+    pub fn end(&mut self) {
+        self.selected = self.items.len().saturating_sub(1);
+    }
+
+    /// Jumps to the next item starting with `c`.
+    pub fn jump(&mut self, c: char) {
+        let lower: String = c.to_lowercase().collect();
+        let n = self.items.len();
+        if let Some(i) = (1..=n)
+            .map(|d| (self.selected + d) % n.max(1))
+            .find(|&i| self.items[i].label.to_lowercase().starts_with(&lower))
+        {
+            self.selected = i;
+        }
+    }
+
+    pub fn render(&mut self, buf: &mut Buffer, screen: Rect, theme: &Theme) {
+        let c = &theme.colors;
+        let label_w = self.items.iter().map(|i| draw::width(&i.label)).max().unwrap_or(0);
+        let hint_w = self.items.iter().map(|i| draw::width(&i.hint)).max().unwrap_or(0);
+        let content_w = (label_w + if hint_w > 0 { hint_w + 3 } else { 0 }).max(draw::width(&self.title) + 4);
+        let width = u16::try_from(content_w + 10).unwrap_or(u16::MAX).min(screen.width.saturating_sub(4));
+        let max_rows = usize::from(screen.height.saturating_sub(6)).max(1);
+        let rows = self.items.len().clamp(1, max_rows);
+        self.page = rows;
+        if self.selected < self.top {
+            self.top = self.selected;
+        } else if self.selected >= self.top + rows {
+            self.top = self.selected + 1 - rows;
+        }
+        let height = u16::try_from(rows).unwrap_or(1) + 4;
+        let mut inner = dialog_box(buf, screen, width, height, &self.title, theme, false);
+        // Menus use the full width inside the frame for the highlight bar.
+        inner.x -= 1;
+        inner.width += 2;
+        for row in 0..rows {
+            let index = self.top + row;
+            let Some(item) = self.items.get(index) else { break };
+            let y = inner.y + u16::try_from(row).unwrap_or(0);
+            let style = if index == self.selected {
+                Theme::bold(c.focus_fg, c.focus_bg)
+            } else {
+                Theme::style(c.dialog_fg, c.dialog_bg)
+            };
+            let w = usize::from(inner.width);
+            let hint = &item.hint;
+            let hint_room = draw::width(hint);
+            let label_room = w.saturating_sub(hint_room + 3);
+            let line =
+                format!(" {} {} ", draw::pad(&item.label, label_room, '…'), draw::fit_left(hint, hint_room, '…'));
+            draw::text(buf, inner.x, y, &draw::pad(&line, w, '…'), inner.width, style);
+        }
+    }
+}
+
+/// Progress of a running file operation.
+#[derive(Clone, Debug, Default)]
+pub struct ProgressView {
+    pub title: String,
+    pub current: String,
+    pub fraction: f64,
+    pub detail: String,
+}
+
+impl ProgressView {
+    pub fn render(&self, buf: &mut Buffer, screen: Rect, theme: &Theme) {
+        let c = &theme.colors;
+        let width = screen.width.saturating_sub(8).min(70);
+        let inner = dialog_box(buf, screen, width, 9, &self.title, theme, false);
+        let style = Theme::style(c.dialog_fg, c.dialog_bg);
+        let w = usize::from(inner.width);
+        draw::text(buf, inner.x, inner.y, &draw::fit_left(&self.current, w, '…'), inner.width, style);
+        let cells = f64::from(inner.width);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped to the bar width")]
+        let filled = ((self.fraction.clamp(0.0, 1.0) * cells).round() as usize).min(w);
+        let bar: String = "█".repeat(filled) + &"░".repeat(w - filled);
+        draw::text(buf, inner.x, inner.y + 2, &bar, inner.width, Theme::style(c.dialog_title, c.dialog_bg));
+        draw::text(buf, inner.x, inner.y + 3, &draw::center(&self.detail, w), inner.width, style);
+        let hint = "Esc přerušit";
+        draw::text(buf, inner.x, inner.y + 4, &draw::center(hint, w), inner.width, Theme::style(c.header, c.dialog_bg));
+    }
+}
+
+/// Scrollable text (help).
+#[derive(Clone, Debug)]
+pub struct TextView {
+    pub title: String,
+    pub lines: Vec<String>,
+    pub scroll: usize,
+    page: usize,
+}
+
+impl TextView {
+    #[must_use]
+    pub fn new(title: &str, lines: Vec<String>) -> Self {
+        Self { title: title.to_string(), lines, scroll: 0, page: 10 }
+    }
+
+    pub fn scroll_by(&mut self, delta: isize) {
+        let max = self.lines.len().saturating_sub(self.page);
+        self.scroll = self.scroll.saturating_add_signed(delta).min(max);
+    }
+
+    #[must_use]
+    pub const fn page(&self) -> usize {
+        self.page
+    }
+
+    pub fn render(&mut self, buf: &mut Buffer, screen: Rect, theme: &Theme) {
+        let c = &theme.colors;
+        let width = screen.width.saturating_sub(6).min(84);
+        let height = screen.height.saturating_sub(2).min(u16::try_from(self.lines.len()).unwrap_or(u16::MAX) + 4);
+        let inner = dialog_box(buf, screen, width, height, &self.title, theme, false);
+        self.page = usize::from(inner.height).max(1);
+        self.scroll = self.scroll.min(self.lines.len().saturating_sub(self.page));
+        for (row, line) in self.lines.iter().skip(self.scroll).take(self.page).enumerate() {
+            let y = inner.y + u16::try_from(row).unwrap_or(0);
+            // Lines starting with `#` are headings.
+            let (text, style) = match line.strip_prefix("# ") {
+                Some(heading) => (heading, Theme::bold(c.dialog_title, c.dialog_bg)),
+                None => (line.as_str(), Theme::style(c.dialog_fg, c.dialog_bg)),
+            };
+            draw::text(buf, inner.x, y, text, inner.width, style);
+        }
+    }
+}
+
+/// The command line: prompt and input. Returns the cursor position.
+pub fn command_line(buf: &mut Buffer, area: Rect, prompt: &str, field: &TextField, theme: &Theme) -> (u16, u16) {
+    let c = &theme.colors;
+    draw::fill(buf, area, Theme::style(c.cmd_fg, c.cmd_bg));
+    let prompt = draw::fit_left(prompt, usize::from(area.width / 2), '…');
+    let used = draw::text(buf, area.x, area.y, &prompt, area.width, Theme::style(c.prompt, c.cmd_bg));
+    let style = Theme::style(c.cmd_fg, c.cmd_bg);
+    let x = field.render(buf, area.x + used, area.y, area.width.saturating_sub(used), style, style);
+    (x, area.y)
+}
+
+/// The F1…F10 key bar. Returns the x range of every key for mouse clicks.
+pub fn key_bar(buf: &mut Buffer, area: Rect, labels: &[&str; 10], theme: &Theme) -> Vec<(u16, u16)> {
+    let c = &theme.colors;
+    draw::fill(buf, area, Theme::style(c.key_label_fg, c.key_num_bg));
+    let slot = area.width / 10;
+    let extra = area.width % 10;
+    let mut x = area.x;
+    let mut ranges = Vec::with_capacity(10);
+    for (i, label) in labels.iter().enumerate() {
+        let index = u16::try_from(i).unwrap_or(0);
+        let width = slot + u16::from(index < extra);
+        let number = format!("{}", i + 1);
+        let used = draw::text(buf, x, area.y, &number, width, Theme::style(c.key_num_fg, c.key_num_bg));
+        let label_w = width.saturating_sub(used + u16::from(i < 9));
+        draw::text(
+            buf,
+            x + used,
+            area.y,
+            &draw::pad(label, usize::from(label_w), '…'),
+            label_w,
+            Theme::style(c.key_label_fg, c.key_label_bg),
+        );
+        ranges.push((x, width));
+        x += width;
+    }
+    ranges
+}
+
+/// Style helper for callers that draw plain text on the screen background.
+#[must_use]
+pub fn screen_style(theme: &Theme) -> Style {
+    Theme::style(theme.colors.cmd_fg, theme.colors.screen_bg)
+}
