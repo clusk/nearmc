@@ -805,7 +805,7 @@ dependencies = [
 
 [[package]]
 name = "nearmc-app"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "nearmc-core",
  "nearmc-ui",
@@ -818,7 +818,7 @@ dependencies = [
 
 [[package]]
 name = "nearmc-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "chrono",
  "serde",
@@ -826,7 +826,7 @@ dependencies = [
 
 [[package]]
 name = "nearmc-shell"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "portable-pty",
@@ -835,7 +835,7 @@ dependencies = [
 
 [[package]]
 name = "nearmc-tui"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "nearmc-app",
@@ -846,7 +846,7 @@ dependencies = [
 
 [[package]]
 name = "nearmc-ui"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "nearmc-core",
  "nucleo-matcher",
@@ -857,7 +857,7 @@ dependencies = [
 
 [[package]]
 name = "nearmc-vfs"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "nearmc-core",
  "notify",

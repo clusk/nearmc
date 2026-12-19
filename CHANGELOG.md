@@ -5,6 +5,10 @@ verze se řídí [sémantickým verzováním](https://semver.org/lang/cs/).
 
 ## [Nevydáno]
 
+## [0.4.1] – 2026-12-20
+
+Opravy pro macOS a Windows: testy v CI teď běží i tam.
+
 ### Opraveno
 - macOS: panel po prvním příkazu nepřejde z `/var/…` na `/private/var/…`
   (shell dostane cestu tak, jak ji zná panel).
@@ -125,7 +129,8 @@ První funkční prototyp v terminálu.
 - Menu umístění s disky (ve WSL `C:`, `D:`…), historie adresářů, myš.
 - Pět stylů čar a tři palety, nápověda `F1`, uložení nastavení.
 
-[Nevydáno]: https://github.com/clusk/nearmc/compare/v0.4.0...HEAD
+[Nevydáno]: https://github.com/clusk/nearmc/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/clusk/nearmc/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/clusk/nearmc/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/clusk/nearmc/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/clusk/nearmc/compare/v0.1.0...v0.2.0
