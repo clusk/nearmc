@@ -38,6 +38,7 @@
     <binary>nearmc-desktop</binary>
   </provides>
   <releases>
+    <release version="0.12.0" date="2026-12-20"/>
     <release version="0.11.0" date="2026-12-20"/>
   </releases>
 </component>

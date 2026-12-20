@@ -437,7 +437,8 @@ command = ["git status", "git stash list"]   # the lines run one after another
       and font settings (v0.10.0)
 - [x] **Phase 10:** built-in editor and plugins in Rust (v0.11.0; later perhaps
       WASM plugins and syntax highlighting)
-- [ ] **Phase 11:** packages: deb, rpm, AUR, Flatpak, winget, Homebrew
+- [x] **Phase 11:** packages: deb, rpm, Arch, AppImage, macOS dmg, Windows
+      self-install, manifests for winget, AUR and Homebrew (v0.12.0)
 
 ## Versions and releases
 

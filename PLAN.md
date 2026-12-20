@@ -2,7 +2,7 @@
 
 A two-panel file manager in the style of **FAR Manager 3** (with elements of Midnight Commander), written in **Rust**. It will run on **Linux, Windows and macOS** as a native application and render through the **GPU** (wgpu). The renderer is inspired by the uwterm project.
 
-> Status: phases 1–10 done (v0.11.0) for both the terminal version and the GPU window: the built-in editor and plugins in Rust (step 1); syntax highlighting and WASM plugins remain optional. Phase 11 (packages) is under way. Details in the “Status” sections below.
+> Status: phases 1–11 done (v0.12.0) for both the terminal version and the GPU window: the built-in editor and plugins in Rust (step 1); syntax highlighting and WASM plugins remain optional. Phase 11 (packages) done in v0.12.0: unsigned, from GitHub Releases only. Details in the “Status” sections below.
 
 ---
 
@@ -581,7 +581,7 @@ Phase 8 is done.
 - [ ] `VfsProvider` for plugins: archives and SFTP stay built in for now; the trait comes when a plugin needs its own file system.
 
 ### Phase 11: Distribution
-- **Linux:** AppImage, deb, rpm, AUR, Flatpak.
+- **Linux:** AppImage, deb, rpm, AUR.
 - **Windows:** self-installing exe (inspired by uwterm), winget.
 - **macOS:** `.app` in a dmg, Homebrew cask (unsigned, see the status).
 
@@ -593,7 +593,7 @@ Phase 8 is done.
 - [x] Manifests for winget, AUR (`nearmc-bin`) and Homebrew (formula and cask) generated from `SHA256SUMS` for each release (`packaging/manifests.sh`).
 - [x] CI builds the packages on every push and tries them (installs the deb, runs the AppImage and the app from the dmg).
 - Decided (2026-12-20): no signing certificates and no publishing to winget, the AUR, Homebrew or stores; the programs stay unsigned (macOS ad hoc) and are only downloaded from GitHub Releases. The manifests are there for anyone who wants to submit them.
-- [ ] Flatpak (Flathub wants a build from source with vendored crates and a sandbox review for a file manager).
+- Dropped: Flatpak. Without Flathub only a `.flatpak` file would be left, and in its sandbox the built-in terminal and commands would run in the Flatpak runtime instead of the system, with full disk access needed anyway; the AppImage covers any distribution.
 
 ### Milestones
 

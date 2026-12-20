@@ -2466,7 +2466,7 @@ dependencies = [
 
 [[package]]
 name = "nearmc-app"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "nearmc-core",
  "nearmc-editor",
@@ -2488,7 +2488,7 @@ dependencies = [
 
 [[package]]
 name = "nearmc-core"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "chrono",
  "serde",
@@ -2496,7 +2496,7 @@ dependencies = [
 
 [[package]]
 name = "nearmc-desktop"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -2520,7 +2520,7 @@ dependencies = [
 
 [[package]]
 name = "nearmc-editor"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "nearmc-core",
  "nearmc-ui",
@@ -2534,7 +2534,7 @@ dependencies = [
 
 [[package]]
 name = "nearmc-find"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "chrono",
  "ignore",
@@ -2547,7 +2547,7 @@ dependencies = [
 
 [[package]]
 name = "nearmc-net"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "data-encoding",
  "hmac",
@@ -2563,7 +2563,7 @@ dependencies = [
 
 [[package]]
 name = "nearmc-plugin-checksum"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "nearmc-core",
  "nearmc-plugins",
@@ -2573,7 +2573,7 @@ dependencies = [
 
 [[package]]
 name = "nearmc-plugin-git"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "nearmc-core",
  "nearmc-plugins",
@@ -2582,14 +2582,14 @@ dependencies = [
 
 [[package]]
 name = "nearmc-plugins"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "nearmc-core",
 ]
 
 [[package]]
 name = "nearmc-shell"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "nearmc-core",
@@ -2599,7 +2599,7 @@ dependencies = [
 
 [[package]]
 name = "nearmc-tui"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "nearmc-app",
@@ -2612,7 +2612,7 @@ dependencies = [
 
 [[package]]
 name = "nearmc-ui"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "nearmc-core",
  "nucleo-matcher",
@@ -2623,7 +2623,7 @@ dependencies = [
 
 [[package]]
 name = "nearmc-vfs"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "bzip2",
  "chrono",
@@ -2644,7 +2644,7 @@ dependencies = [
 
 [[package]]
 name = "nearmc-viewer"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "memchr",
  "nearmc-core",
