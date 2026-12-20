@@ -104,6 +104,12 @@ impl App {
             self.message("Porovnat adresáře", vec!["Oba panely musí ukazovat soubory.".to_string()]);
             return;
         }
+        let other = 1 - self.active;
+        if self.refuse_on_server(self.active, "Porovnávat adresáře na serveru zatím neumím.")
+            || self.refuse_on_server(other, "Porovnávat adresáře na serveru zatím neumím.")
+        {
+            return;
+        }
         let d = self.compare_defaults;
         let form = Form::new("Porovnat adresáře")
             .text("Vybrat soubory, které druhý panel nemá, a z ostatních:")

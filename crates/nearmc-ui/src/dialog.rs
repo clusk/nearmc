@@ -57,6 +57,12 @@ impl InputDialog {
         Self { title: title.to_string(), prompt: prompt.to_string(), field: TextField::prefilled(text) }
     }
 
+    /// A password prompt: what is typed shows as dots.
+    #[must_use]
+    pub fn secret(title: &str, prompt: &str) -> Self {
+        Self { title: title.to_string(), prompt: prompt.to_string(), field: TextField::masked() }
+    }
+
     /// Returns the cursor position.
     pub fn render(&self, buf: &mut Buffer, screen: Rect, theme: &Theme) -> (u16, u16) {
         let c = &theme.colors;

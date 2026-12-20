@@ -5,6 +5,39 @@ verze se řídí [sémantickým verzováním](https://semver.org/lang/cs/).
 
 ## [Nevydáno]
 
+## [0.8.0] – 2026-12-20
+
+Fáze 7, druhý krok: SFTP.
+
+### Přidáno
+- **Panel na SFTP serveru.** `Alt+F1`/`Alt+F2` nabízí servery
+  z `~/.ssh/config` (včetně `Include`) a „Nové připojení SFTP…“
+  (`[uživatel@]server[:port][/adresář]`). Funguje i `cd sftp://server/cesta`
+  a oblíbené adresáře na serveru. Cesty v panelu mají tvar
+  `sftp://server/cesta`, `..` v kořeni serveru vede zpět na disk.
+- Přihlášení jako u `ssh`: klíče z ssh-agenta, soubory klíčů (`IdentityFile`,
+  jinak `id_ed25519`, `id_ecdsa`, `id_rsa`, u zašifrovaného se zeptá na heslo),
+  heslo a keyboard-interactive. Heslo se píše do pole s tečkami.
+  `HostName`, `User`, `Port` a `ProxyJump` (i řetěz skoků) z configu platí.
+- **Klíč serveru** se ověří proti `~/.ssh/known_hosts` (i hashované
+  záznamy a `@revoked`). Neznámý se ukáže s otiskem SHA256 a po potvrzení
+  se zapíše; `Enter` sám nedůvěřuje. Změněný klíč spojení odmítne.
+- Na serveru: **`F5`/`F6` oběma směry** i mezi dvěma servery, celé
+  adresáře, symbolické odkazy, dotazy na existující soubory (i připojení
+  na konec), časy a práva. Přepsaný soubor se nahradí až po úplném přenosu.
+  Přesun v rámci serveru je přejmenování. **`Shift+F6`**, **`F7`** (i `a/b/c`),
+  **`F8`** (trvale, server nemá koš) a **`F3`** (stáhne do dočasného adresáře
+  a otevře v prohlížeči). Rychlý náhled ukáže poznámku místo obsahu.
+- Spojení zůstávají otevřená až do konce programu; spadlé se při dalším
+  vstupu naváže znovu. Příkazy z panelu na serveru běží v domovském adresáři.
+- Nový crate `nearmc-net` (russh s ring, russh-sftp), čistý Rust: bez `ssh`,
+  OpenSSL i CMake.
+
+### Opraveno
+- `F5`/`F6` na souboru archivu (např. `fotky.zip`) ho rozbalilo místo
+  zkopírování a při přesunu nechalo originál na místě. Teď se archiv
+  kopíruje a přesouvá jako každý jiný soubor (chyba z 0.7.0).
+
 ## [0.7.0] – 2026-12-20
 
 Fáze 7, první krok: archivy jako adresáře, jejich vytváření a přidávání.
@@ -251,7 +284,8 @@ První funkční prototyp v terminálu.
 - Menu umístění s disky (ve WSL `C:`, `D:`…), historie adresářů, myš.
 - Pět stylů čar a tři palety, nápověda `F1`, uložení nastavení.
 
-[Nevydáno]: https://github.com/clusk/nearmc/compare/v0.7.0...HEAD
+[Nevydáno]: https://github.com/clusk/nearmc/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/clusk/nearmc/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/clusk/nearmc/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/clusk/nearmc/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/clusk/nearmc/compare/v0.4.1...v0.5.0

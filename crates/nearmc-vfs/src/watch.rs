@@ -103,6 +103,20 @@ impl DirWatcher {
     }
 
     /// Whether `slot` is polled (and not only watched by inotify).
+    /// Stops watching for `slot` (a directory on a server: nothing local to
+    /// watch).
+    pub fn unwatch(&mut self, slot: usize) {
+        let Some(old) = self.slots.get_mut(slot).and_then(Option::take) else { return };
+        if let Some(native) = &mut self.native
+            && !self.slots.iter().any(|s| s.as_deref() == Some(old.as_path()))
+        {
+            let _ = native.unwatch(&old);
+        }
+        if let Some(polled) = lock(&self.polled).get_mut(slot) {
+            *polled = None;
+        }
+    }
+
     #[must_use]
     pub fn is_polled(&self, slot: usize) -> bool {
         lock(&self.polled).get(slot).is_some_and(Option::is_some)

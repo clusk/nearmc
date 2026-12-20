@@ -12,6 +12,7 @@ nearmc-core.workspace = true
 nearmc-find.workspace = true
 nearmc-ui.workspace = true
 nearmc-vfs.workspace = true
+nearmc-net.workspace = true
 nearmc-viewer.workspace = true
 
 serde.workspace = true
@@ -23,6 +24,7 @@ uzers.workspace = true
 [dev-dependencies]
 zip.workspace = true
 tempfile.workspace = true
+nearmc-net = { workspace = true, features = ["test-server"] }
 
 [lints]
 workspace = true

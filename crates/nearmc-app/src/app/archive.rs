@@ -46,6 +46,10 @@ impl App {
     /// the archive it shows.
     pub(super) fn shell_dir(&self, side: usize) -> PathBuf {
         let path = &self.panels[side].path;
+        if super::remote::is_remote(path) {
+            // Commands run here, not on the server.
+            return self.home.clone().unwrap_or_else(|| PathBuf::from("/"));
+        }
         match split(path) {
             Some((archive, _)) => archive.parent().map_or_else(|| path.clone(), Path::to_path_buf),
             None => path.clone(),
@@ -93,7 +97,7 @@ impl App {
     /// Shift+F1: pack the selection into an archive next to it.
     pub(super) fn pack_form(&mut self) {
         let side = self.active;
-        if self.refuse_in_archive(side) {
+        if self.refuse_in_archive(side) || self.refuse_on_server(side, "Balit soubory na serveru zatím neumím.") {
             return;
         }
         let (sources, what) = self.targets();
@@ -164,7 +168,8 @@ impl App {
         });
     }
 
-    /// F3 on a file in an archive: unpack it, then show it.
+    /// F3 on a file in an archive or on a server: unpack or download it,
+    /// then show it.
     pub(super) fn peek(&mut self, path: PathBuf) {
         // Numbered for the whole process: several apps may run (tests).
         static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -173,9 +178,18 @@ impl App {
         let Some(name) = path.file_name().map(OsStr::to_os_string) else { return };
         let copy = dir.join(name);
         let source = path.clone();
-        self.start_job(JobKind::Peek, "Rozbalit", self.active, None, move |control, ui| {
-            archive::extract(&[source], &dir, Existing::Overwrite, control, ui)
-        });
+        if super::remote::is_remote(&path) {
+            self.start_job(JobKind::Fetch, "Stáhnout", self.active, None, move |control, ui| {
+                if let Err(err) = fs::create_dir_all(&dir) {
+                    return ops::Report { errors: vec![(dir, ops::describe(&err))], ..ops::Report::default() };
+                }
+                nearmc_vfs::remote::transfer(&[source], &dir, true, ops::Mode::Copy, Existing::Overwrite, control, ui)
+            });
+        } else {
+            self.start_job(JobKind::Peek, "Rozbalit", self.active, None, move |control, ui| {
+                archive::extract(&[source], &dir, Existing::Overwrite, control, ui)
+            });
+        }
         self.peek = Some((self.next_job, copy, path));
     }
 
@@ -212,7 +226,7 @@ mod tests {
     use std::io::Write;
 
     use super::super::Layer;
-    use super::super::tests::{app_in, focus, press, screen, settle};
+    use super::super::tests::{app_in, focus, press, screen, settle, type_text};
     use super::*;
     use crate::keys::{Key, KeyCode, Mods};
 
@@ -224,6 +238,26 @@ mod tests {
         zip.start_file("seznam.txt", options).unwrap();
         zip.write_all(b"chleba\n").unwrap();
         zip.finish().unwrap();
+    }
+
+    /// F5 and F6 on an archive file copy and move the file, not its content.
+    #[test]
+    fn an_archive_file_is_copied_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        zip(&dir.path().join("balík.zip"));
+        fs::create_dir(dir.path().join("ven")).unwrap();
+        let original = fs::read(dir.path().join("balík.zip")).unwrap();
+        let mut app = app_in(dir.path());
+        for (key, name) in [(KeyCode::F(5), "kopie"), (KeyCode::F(6), "přesun")] {
+            fs::create_dir(dir.path().join("ven").join(name)).unwrap();
+            focus(&mut app, "balík.zip");
+            press(&mut app, key, Mods::NONE);
+            type_text(&mut app, &format!("ven/{name}/"));
+            press(&mut app, KeyCode::Enter, Mods::NONE);
+            settle(&mut app);
+            assert_eq!(fs::read(dir.path().join("ven").join(name).join("balík.zip")).unwrap(), original);
+        }
+        assert!(!dir.path().join("balík.zip").exists());
     }
 
     #[test]

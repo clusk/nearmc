@@ -1,11 +1,12 @@
-//! File systems the panels can show: the local one and archives (read-only).
-//! SFTP comes later behind the same [`Vfs`] trait.
+//! File systems the panels can show: the local one, archives and SFTP
+//! servers.
 
 pub mod archive;
 pub mod fsinfo;
 pub mod local;
 pub mod mounts;
 pub mod ops;
+pub mod remote;
 pub mod watch;
 
 use std::io;

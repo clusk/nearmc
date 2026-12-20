@@ -19,7 +19,9 @@ impl Vfs for LocalFs {
         let mut entries = Vec::new();
         let items = match fs::read_dir(path) {
             Ok(items) => items,
-            // Not a directory on the disk: maybe one inside an archive.
+            // Not a directory on the disk: maybe one on a server or inside an
+            // archive.
+            Err(_) if crate::remote::is_remote(path) => return crate::remote::read_dir(path),
             Err(err) => {
                 return match crate::archive::split(path) {
                     Some((archive, inner)) => crate::archive::read_dir(&archive, &inner),

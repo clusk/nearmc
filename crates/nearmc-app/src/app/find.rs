@@ -116,6 +116,9 @@ fn seconds(duration: Duration) -> String {
 impl App {
     /// Alt+F7: the search dialog.
     pub(super) fn find_form(&mut self) {
+        if self.refuse_on_server(self.active, "Hledat soubory na serveru zatím neumím.") {
+            return;
+        }
         let d = self.find_defaults.clone();
         let root = self.panels[self.active].path.to_string_lossy().into_owned();
         let check = Check::from_bool;

@@ -9,6 +9,7 @@ authors.workspace = true
 
 [dependencies]
 nearmc-core.workspace = true
+nearmc-net.workspace = true
 
 trash.workspace = true
 notify.workspace = true
@@ -27,6 +28,7 @@ rustix = { workspace = true, features = ["fs", "process"] }
 
 [dev-dependencies]
 tempfile.workspace = true
+nearmc-net = { workspace = true, features = ["test-server"] }
 
 [lints]
 workspace = true

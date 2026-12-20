@@ -565,3 +565,111 @@ fn compares_contents() {
     assert_eq!(report.done, 5);
     assert_eq!(ui.last.done_items, 5);
 }
+
+/// Up to a server and back, through `sftp://` paths, against a real sshd.
+#[test]
+fn remote_round_trip() {
+    let Some(server) = nearmc_net::testing::server() else { return };
+    let name = server.connect();
+    let local = tempfile::tempdir().unwrap();
+    tree(local.path());
+    fs::write(local.path().join("src/c.txt"), "č".repeat(300_000)).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("a.txt", local.path().join("src/odkaz")).unwrap();
+    let remote_dir = crate::remote::path_of(&name, &server.data.to_string_lossy());
+    let control = Control::default();
+
+    // Upload a whole tree.
+    let mut ui = Script::default();
+    let report =
+        remote::transfer(&[local.path().join("src")], &remote_dir, true, Mode::Copy, Existing::Ask, &control, &mut ui);
+    assert_eq!((report.done, report.errors.len()), (1, 0), "{:?}", report.errors);
+    assert_eq!(ui.last.done_bytes, 3 + 4 + 600_000);
+    assert_eq!(fs::read(server.data.join("src/deep/b.txt")).unwrap(), b"bbbb");
+    assert_eq!(fs::read_to_string(server.data.join("src/c.txt")).unwrap(), "č".repeat(300_000));
+    #[cfg(unix)]
+    assert_eq!(fs::read_link(server.data.join("src/odkaz")).unwrap(), Path::new("a.txt"));
+
+    // Listing.
+    let listed = crate::Vfs::read_dir(&crate::LocalFs, &remote_dir.join("src")).unwrap();
+    let mut names: Vec<_> = listed.iter().map(|e| (e.display.clone(), e.kind, e.size)).collect();
+    names.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(names[0], ("a.txt".into(), nearmc_core::EntryKind::File, 3));
+    assert_eq!(names[2], ("deep".into(), nearmc_core::EntryKind::Dir, 0));
+
+    // Uploading again asks; overwrite one, then skip the rest.
+    fs::write(local.path().join("src/a.txt"), b"new").unwrap();
+    let mut ui = Script::default();
+    ui.answers.push_back(answer(Resolution::Overwrite, false));
+    ui.answers.push_back(answer(Resolution::Skip, true));
+    let report =
+        remote::transfer(&[local.path().join("src")], &remote_dir, true, Mode::Copy, Existing::Ask, &control, &mut ui);
+    assert_eq!(report.errors.len(), 0, "{:?}", report.errors);
+    assert_eq!(ui.conflicts[0].target, remote_dir.join("src/a.txt"));
+    assert_eq!(fs::read(server.data.join("src/a.txt")).unwrap(), b"new");
+    let leftovers: Vec<_> = fs::read_dir(server.data.join("src"))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().contains("nearmc"))
+        .collect();
+    assert!(leftovers.is_empty());
+
+    // Download under a free name, then move on the server (a rename).
+    let down = tempfile::tempdir().unwrap();
+    fs::write(down.path().join("a.txt"), b"old").unwrap();
+    let report = remote::transfer(
+        &[remote_dir.join("src/a.txt")],
+        down.path(),
+        true,
+        Mode::Copy,
+        Existing::Rename,
+        &control,
+        &mut Script::default(),
+    );
+    assert_eq!(report.done, 1);
+    assert_eq!(fs::read(down.path().join("a (2).txt")).unwrap(), b"new");
+    let report = remote::transfer(
+        &[remote_dir.join("src/deep")],
+        &remote_dir,
+        true,
+        Mode::Move,
+        Existing::Ask,
+        &control,
+        &mut Script::default(),
+    );
+    assert_eq!(report.done, 1);
+    assert!(server.data.join("deep/b.txt").exists() && !server.data.join("src/deep").exists());
+
+    // A move down: copied, then removed on the server.
+    let report = remote::transfer(
+        &[remote_dir.join("deep")],
+        down.path(),
+        true,
+        Mode::Move,
+        Existing::Ask,
+        &control,
+        &mut Script::default(),
+    );
+    assert_eq!(report.done, 1);
+    assert_eq!(fs::read(down.path().join("deep/b.txt")).unwrap(), b"bbbb");
+    assert!(!server.data.join("deep").exists());
+
+    // A rename on the server (Shift+F6): the target is the new name.
+    let report = remote::transfer(
+        &[remote_dir.join("src/c.txt")],
+        &remote_dir.join("src/d.txt"),
+        false,
+        Mode::Move,
+        Existing::Ask,
+        &control,
+        &mut Script::default(),
+    );
+    assert_eq!(report.done, 1);
+    assert!(server.data.join("src/d.txt").is_file() && !server.data.join("src/c.txt").exists());
+
+    // Delete a tree on the server; links are removed, not followed.
+    let report = remote::delete(&[remote_dir.join("src")], &control, &mut Script::default());
+    assert_eq!((report.done, report.errors.len()), (1, 0));
+    assert!(!server.data.join("src").exists());
+    nearmc_net::remote::disconnect(&name);
+}

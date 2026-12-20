@@ -14,13 +14,21 @@ pub struct TextField {
     /// Freshly filled: the first typed character replaces everything (like
     /// a selected default in a FAR dialog).
     fresh: bool,
+    /// Shown as dots (passwords).
+    masked: bool,
 }
 
 impl TextField {
     #[must_use]
     pub fn new(text: &str) -> Self {
         let chars: Vec<char> = text.chars().collect();
-        Self { cursor: chars.len(), chars, fresh: false }
+        Self { cursor: chars.len(), chars, fresh: false, masked: false }
+    }
+
+    /// An empty field whose text is shown as dots (a password).
+    #[must_use]
+    pub fn masked() -> Self {
+        Self { masked: true, ..Self::default() }
     }
 
     /// Prefilled text that the first keystroke replaces.
@@ -40,11 +48,11 @@ impl TextField {
     }
 
     pub fn set(&mut self, text: &str) {
-        *self = Self::new(text);
+        *self = Self { masked: self.masked, ..Self::new(text) };
     }
 
     pub fn clear(&mut self) {
-        *self = Self::default();
+        *self = Self { masked: self.masked, ..Self::default() };
     }
 
     pub fn insert(&mut self, c: char) {
@@ -109,13 +117,14 @@ impl TextField {
             return x;
         }
         // Widths of the characters before the cursor decide the scroll.
-        let widths: Vec<usize> = self.chars.iter().map(|c| c.width().unwrap_or(0)).collect();
+        let shown: Vec<char> = if self.masked { vec!['•'; self.chars.len()] } else { self.chars.clone() };
+        let widths: Vec<usize> = shown.iter().map(|c| c.width().unwrap_or(0)).collect();
         let mut start = 0;
         let before = |start: usize| widths[start..self.cursor].iter().sum::<usize>();
         while start < self.cursor && before(start) >= width {
             start += 1;
         }
-        let visible: String = self.chars[start..].iter().collect();
+        let visible: String = shown[start..].iter().collect();
         let max = u16::try_from(width).unwrap_or(u16::MAX);
         draw::text(buf, x, y, &visible, max, if self.fresh { fresh_style } else { style });
         x + u16::try_from(before(start)).unwrap_or(0)
@@ -138,6 +147,19 @@ mod tests {
         field.end();
         field.backspace();
         assert_eq!(field.text(), "s -l");
+    }
+
+    #[test]
+    fn a_masked_field_shows_dots() {
+        let mut field = TextField::masked();
+        field.insert_str("tajné");
+        field.clear();
+        field.insert_str("heslo");
+        assert_eq!(field.text(), "heslo");
+        let mut buf = Buffer::empty(ratatui_core::layout::Rect::new(0, 0, 10, 1));
+        let x = field.render(&mut buf, 0, 0, 10, Style::default(), Style::default());
+        let drawn: String = (0..10).map(|i| buf[(i, 0)].symbol().to_string()).collect();
+        assert_eq!((drawn.trim_end(), x), ("•••••", 5));
     }
 
     #[test]

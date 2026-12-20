@@ -104,6 +104,13 @@ stylu lynx: `→` vstoupí do adresáře, `←` vrátí o úroveň výš.
   do druhého panelu a `F3` zobrazí soubor z archivu. **`Shift+F1` zabalí**
   vybrané do nového archivu nebo je přidá do existujícího, `F5` do panelu
   s archivem přidává do něj.
+- **SFTP:** `Alt+F1`/`Alt+F2` nabídne servery z `~/.ssh/config` a nové
+  připojení (`[uživatel@]server[:port]`), funguje i `cd sftp://server/cesta`.
+  Přihlásí se jako `ssh`: ssh-agent, klíče (i zašifrované, zeptá se na heslo),
+  heslo; `ProxyJump` přes další servery. Neznámý klíč serveru se ukáže
+  s otiskem a zapíše do `~/.ssh/known_hosts`, změněný klíč se odmítne. Na
+  serveru funguje `F5`/`F6` oběma směry (i celé adresáře), `Shift+F6`, `F7`,
+  `F8` a `F3`. Čistý Rust (russh), žádné `ssh` ani OpenSSL není potřeba.
 - **Uživatelské menu `F2`** ze souboru `menu.toml` vedle configu (`F4` v menu
   ho otevře): klávesy, podmenu, masky, makra `%f %p %d %n %s` pro aktivní
   a `%F %P %D %N %S` pro druhý panel a dotazy `%{Otázka:výchozí}`.
@@ -156,6 +163,8 @@ stylu lynx: `→` vstoupí do adresáře, `←` vrátí o úroveň výš.
 | Porovnání adresářů: vybrané jsou soubory, které druhý panel nemá nebo má starší | `F2`: uživatelské menu s podmenu a klávesami |
 | ![Panel uvnitř archivu tar.gz](docs/img/archive.png) | ![Dialog Zabalit](docs/img/pack.png) |
 | Archiv `.tar.gz` otevřený jako adresář, vybrané soubory pro rozbalení `F5` | `Shift+F1`: zabalení pěti fotek, formát podle přípony; FAR modrá paleta |
+| ![Dotaz na neznámý klíč serveru](docs/img/sftp-hostkey.png) | ![Nahrání souboru na server přes SFTP](docs/img/sftp.png) |
+| První připojení k serveru z `~/.ssh/config`: otisk klíče, `Enter` sám nedůvěřuje | Levý panel na serveru, `F5` z lokálního panelu soubor nahraje |
 
 ## Instalace
 
@@ -276,8 +285,9 @@ command = ["git status", "git stash list"]   # řádky se spustí po sobě
       a rostoucí soubory), rychlý náhled, info panel, strom (v0.5.0)
 - [x] **Fáze 6:** hledání souborů `Alt+F7` s dočasným panelem, porovnání
       adresářů, uživatelské menu `F2` (v0.6.0)
-- [ ] **Fáze 7:** archivy jako adresáře: procházení, rozbalení, vytváření
-      a přidávání (v0.7.0); SFTP
+- [x] **Fáze 7:** archivy jako adresáře: procházení, rozbalení, vytváření
+      a přidávání (v0.7.0); SFTP s ~/.ssh/config, agentem, klíči
+      a ProxyJump (v0.8.0)
 - [ ] **Fáze 8:** nastavení v `F9`, další palety, čeština i angličtina
 - [ ] **Fáze 9:** grafický frontend s GPU (okno na Linuxu, Windows a macOS)
 - [ ] **Fáze 10:** interní editor, pluginy v Rustu (později i ve WASM)
@@ -308,7 +318,8 @@ cargo fmt --all
 | Crate | Obsah |
 |---|---|
 | `nearmc-core` | model panelu, řazení, masky, režimy zobrazení; bez I/O |
-| `nearmc-vfs` | souborové systémy, archivy, operace se soubory, sledování změn |
+| `nearmc-vfs` | souborové systémy, archivy, SFTP, operace se soubory, sledování změn |
+| `nearmc-net` | SSH a SFTP: ssh_config, known_hosts, agent, klíče, ProxyJump; blokující rozhraní |
 | `nearmc-ui` | vykreslování do bufferu, témata, dialogy |
 | `nearmc-viewer` | prohlížeč: čtení po blocích, kódování, hledání, hex |
 | `nearmc-find` | hledání souborů: souběžný průchod, `.gitignore`, obsah, regex |

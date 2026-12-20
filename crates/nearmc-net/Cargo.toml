@@ -1,0 +1,31 @@
+[package]
+name = "nearmc-net"
+description = "nearmc networking: SSH connections (ssh_config, known_hosts, ProxyJump, agent and keys) and SFTP, with a blocking interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+data-encoding = "2.9"
+hmac = "0.13"
+rand = { version = "0.10", features = ["thread_rng"] }
+# `ring` instead of the default `aws-lc-rs`: aws-lc-sys needs CMake and NASM
+# on Windows.
+russh = { version = "0.65", default-features = false, features = ["ring", "flate2", "rsa"] }
+russh-sftp = "3.0"
+sha1 = "0.11"
+tokio = { version = "1.47", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros"] }
+tempfile = { workspace = true, optional = true }
+
+[features]
+# A throwaway OpenSSH server for the tests of nearmc's crates.
+test-server = ["dep:tempfile"]
+
+[dev-dependencies]
+tempfile.workspace = true
+nearmc-net = { path = ".", features = ["test-server"] }
+
+[lints]
+workspace = true

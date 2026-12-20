@@ -28,6 +28,7 @@ use crate::keys::{Key, KeyCode, Mouse, MouseKind};
 mod archive;
 mod compare;
 mod find;
+mod remote;
 mod sides;
 mod usermenu;
 mod viewer;
@@ -112,6 +113,10 @@ enum InputPurpose {
         template: String,
         answers: Vec<String>,
     },
+    /// "Nové připojení SFTP…" for this side.
+    Connect(usize),
+    /// A password or key passphrase for a connection being made.
+    Secret(Sender<Option<String>>),
     /// The name for "rename" in a conflict.
     ConflictRename {
         id: u64,
@@ -135,6 +140,8 @@ enum ConfirmPurpose {
     },
     /// Quit although jobs are running?
     Quit,
+    /// Trust an unknown server key?
+    HostKey(Sender<bool>),
 }
 
 enum FormPurpose {
@@ -213,6 +220,10 @@ enum JobKind {
     Peek,
     /// Making an archive or adding to one.
     Pack,
+    /// Downloading one file from a server to show it (F3).
+    Fetch,
+    /// F7 on a server.
+    Mkdir,
 }
 
 /// A running operation.
@@ -298,6 +309,8 @@ impl Job {
             JobKind::Compare => "Porovnávám obsah",
             JobKind::Extract | JobKind::Peek => "Rozbaluji",
             JobKind::Pack => "Balím",
+            JobKind::Fetch => "Stahuji",
+            JobKind::Mkdir => "Vytvářím adresář",
         };
         let mut lines = vec![verb.to_string(), p.current.to_string_lossy().into_owned()];
         if let Some(target) = &p.target {
@@ -313,6 +326,7 @@ impl Job {
                 | JobKind::Extract
                 | JobKind::Peek
                 | JobKind::Pack
+                | JobKind::Fetch
         );
         #[allow(clippy::cast_precision_loss, reason = "a progress fraction")]
         let file = with_file.then(|| if p.file_total > 0 { p.file_done as f64 / p.file_total as f64 } else { 0.0 });
@@ -497,6 +511,26 @@ enum Bg {
     Done {
         id: u64,
         report: ops::Report,
+    },
+    /// A connection was made (or not).
+    Connected {
+        side: usize,
+        seq: u64,
+        name: String,
+        inner: String,
+        focus: Option<OsString>,
+        result: Result<String, nearmc_net::NetError>,
+    },
+    /// The connecting thread asks whether to trust a server key.
+    HostKey {
+        lines: Vec<String>,
+        reply: Sender<bool>,
+    },
+    /// The connecting thread asks for a password.
+    Secret {
+        title: String,
+        prompt: String,
+        reply: Sender<Option<String>>,
     },
     /// The size of a directory in the quick view.
     QuickSize {
@@ -694,6 +728,14 @@ impl App {
     }
 
     fn load_with(&mut self, side: usize, path: PathBuf, focus: Option<OsString>, auto: bool) {
+        if let Some((name, inner)) = remote::split(&path)
+            && nearmc_net::remote::get(&name).is_none()
+        {
+            if !auto {
+                self.connect(side, name, inner, focus);
+            }
+            return;
+        }
         self.seq[side] += 1;
         let seq = self.seq[side];
         self.panels[side].loading = true;
@@ -804,7 +846,11 @@ impl App {
                         }
                         panel.push_history(&path);
                         panel.set_listing(path, entries, focus);
-                        self.watcher.watch(side, &archive::watched(&self.panels[side].path));
+                        if remote::is_remote(&self.panels[side].path) {
+                            self.watcher.unwatch(side);
+                        } else {
+                            self.watcher.watch(side, &archive::watched(&self.panels[side].path));
+                        }
                     }
                     Err(_) if auto => {
                         // The directory went away under us: go to what is left of it, quietly.
@@ -841,6 +887,11 @@ impl App {
             Bg::Failure { failure, reply } => self.failure_form(&failure, reply),
             Bg::Done { id, report } => self.finish_job(id, &report),
             Bg::QuickSize { side, path, size } => self.on_quick_size(side, &path, size),
+            Bg::Connected { side, seq, name, inner, focus, result } => {
+                self.finish_connect(side, seq, &name, &inner, focus, result);
+            }
+            Bg::HostKey { lines, reply } => self.host_key_dialog(lines, reply),
+            Bg::Secret { title, prompt, reply } => self.secret_dialog(&title, &prompt, reply),
         }
     }
 
@@ -858,7 +909,7 @@ impl App {
             self.finish_compare(report);
             return;
         }
-        if job.kind == JobKind::Peek {
+        if matches!(job.kind, JobKind::Peek | JobKind::Fetch) {
             self.finish_peek(id, report);
             return;
         }
@@ -1604,8 +1655,13 @@ impl App {
         }
         let path = panel.path.join(&entry.name);
         let in_archive = self.in_archive(a);
+        let on_server = self.on_server(a);
         if entry.is_dir_like() {
             self.load(a, path, None);
+            None
+        } else if on_server {
+            // Programs, associations and archives need a local file.
+            self.peek(path);
             None
         } else if archive::is_archive(&entry) {
             if in_archive {
@@ -1633,6 +1689,8 @@ impl App {
         if panel.temporary.is_some() {
             // Out of the search results, back to their directory.
             self.load(a, panel.path.clone(), None);
+        } else if remote::split(&panel.path).is_some_and(|(_, inner)| inner == "/") {
+            self.leave_server(a);
         } else if let Some(parent) = panel.path.parent() {
             let focus = panel.path.file_name().map(std::ffi::OsStr::to_os_string);
             self.load(a, parent.to_path_buf(), focus);
@@ -1647,6 +1705,9 @@ impl App {
             .and_then(|t| t.strip_suffix('"'))
             .or_else(|| text.strip_prefix('\'').and_then(|t| t.strip_suffix('\'')))
             .unwrap_or(text);
+        if remote::is_remote(Path::new(text)) {
+            return remote::canonical(PathBuf::from(text));
+        }
         let home = self.home.clone().unwrap_or_else(|| PathBuf::from("/"));
         let path = if text == "~" {
             home
@@ -1655,7 +1716,7 @@ impl App {
         } else {
             self.panels[self.active].path.join(text)
         };
-        normalize(&path)
+        remote::canonical(normalize(&path))
     }
 
     fn execute(&mut self) -> Option<Request> {
@@ -1677,7 +1738,7 @@ impl App {
                 }
                 _ => self.resolve(arg),
             };
-            if target.is_dir() || archive::split(&target).is_some() {
+            if target.is_dir() || archive::split(&target).is_some() || remote::is_remote(&target) {
                 self.load(self.active, target, None);
             } else {
                 self.message("cd", vec![format!("Adresář {} neexistuje", target.display())]);
@@ -1750,14 +1811,15 @@ impl App {
             return None;
         }
         if entry.is_dir_like() {
-            // Sizes inside an archive would need the whole index walked: not yet.
-            if !self.in_archive(self.active) {
+            // Sizes inside an archive or on a server would need the whole
+            // tree walked: not yet.
+            if !self.in_archive(self.active) && !self.on_server(self.active) {
                 self.measure_dirs();
             }
             return None;
         }
         let path = panel.path.join(&entry.name);
-        if self.in_archive(self.active) {
+        if self.in_archive(self.active) || self.on_server(self.active) {
             self.peek(path);
             return None;
         }
@@ -1773,7 +1835,7 @@ impl App {
         let panel = &self.panels[self.active];
         let entry = panel.current().filter(|e| !e.is_dir_like())?;
         let path = panel.path.join(&entry.name);
-        if self.in_archive(self.active) {
+        if self.in_archive(self.active) || self.on_server(self.active) {
             self.peek(path);
             return None;
         }
@@ -1781,7 +1843,9 @@ impl App {
     }
 
     fn edit_current(&mut self) -> Option<Request> {
-        if self.refuse_in_archive(self.active) {
+        if self.refuse_in_archive(self.active)
+            || self.refuse_on_server(self.active, "Upravovat soubory přímo na serveru zatím neumím.")
+        {
             return None;
         }
         let panel = &self.panels[self.active];
@@ -1857,6 +1921,7 @@ impl App {
         }
         let extract = self.in_archive(side);
         let add = !current && self.in_archive(1 - side);
+        let server = self.on_server(side) || (!current && self.on_server(1 - side));
         let (title, verb, button) = match (mode, current) {
             (ops::Mode::Copy, _) if extract => ("Rozbalit", "Rozbalit", "&Rozbalit"),
             (ops::Mode::Copy, _) if add => ("Přidat do archivu", "Přidat", "&Přidat"),
@@ -1874,7 +1939,7 @@ impl App {
             .separator()
             .text("Když cíl existuje:")
             .radios(0, existing, defaults.existing.min(existing.len() - 1));
-        if mode == ops::Mode::Copy && !extract && !add {
+        if mode == ops::Mode::Copy && !extract && !add && !server {
             form = form
                 .separator()
                 .check(
@@ -1897,7 +1962,9 @@ impl App {
 
     /// Alt+F6: links to the selected items.
     fn link_form(&mut self) {
-        if self.refuse_in_archive(self.active) {
+        if self.refuse_in_archive(self.active)
+            || self.refuse_on_server(self.active, "Odkazy na serveru zatím vytvářet neumím.")
+        {
             return;
         }
         let side = self.active;
@@ -1922,7 +1989,9 @@ impl App {
 
     /// Ctrl+A: permission bits of the selected items.
     fn attributes_form(&mut self) {
-        if self.refuse_in_archive(self.active) {
+        if self.refuse_in_archive(self.active)
+            || self.refuse_on_server(self.active, "Práva na serveru zatím měnit neumím.")
+        {
             return;
         }
         let side = self.active;
@@ -1993,7 +2062,9 @@ impl App {
 
     /// Shift+F4: a new file, straight to the editor.
     fn new_file_dialog(&mut self) {
-        if self.refuse_in_archive(self.active) {
+        if self.refuse_in_archive(self.active)
+            || self.refuse_on_server(self.active, "Nový soubor na serveru zatím vytvořit neumím.")
+        {
             return;
         }
         let dialog = InputDialog::new("Nový soubor", "Název souboru k úpravě:", "");
@@ -2109,7 +2180,14 @@ impl App {
         let target = self.resolve(&text);
         let existing = form.radio_of(0);
         self.transfer_defaults.existing = existing;
-        let from_archive = sources.first().is_some_and(|s| archive::split(s).is_some());
+        if remote::is_remote(&target) || sources.iter().any(|s| remote::is_remote(s)) {
+            let existing = EXISTING.get(existing).copied().unwrap_or_default();
+            self.start_remote_transfer(sources, target, into, mode, existing, side, title);
+            return;
+        }
+        // In an archive is what its directory is in: an archive file itself
+        // is copied whole.
+        let from_archive = sources.first().and_then(|s| s.parent()).is_some_and(|p| archive::split(p).is_some());
         if let Some((into_archive, inner)) = archive::split(&target) {
             let refusal = if mode == ops::Mode::Move {
                 Some("Do archivu jde jen kopírovat (F5), ne přesouvat.")
@@ -2295,6 +2373,10 @@ impl App {
         if paths.is_empty() {
             return;
         }
+        if self.on_server(self.active) {
+            self.remote_delete_dialog(paths, &what);
+            return;
+        }
         let (title, lines, button) = match mode {
             DeleteMode::Trash => ("Do koše", vec![format!("Přesunout {what} do koše?")], "Do koše"),
             DeleteMode::Permanent => ("Trvale smazat", vec![format!("Trvale smazat {what}? Nelze vrátit.")], "Smazat"),
@@ -2344,6 +2426,14 @@ impl App {
                 answers.push(text.to_string());
                 return self.ask_or_run(template, answers);
             }
+            InputPurpose::Secret(reply) => {
+                let _ = reply.send(Some(text.to_string()));
+                return None;
+            }
+            InputPurpose::Connect(side) => {
+                self.on_connect_input(side, text);
+                return None;
+            }
             InputPurpose::ConflictRename { id, conflict, reply } => {
                 let name = text.trim();
                 if name.is_empty() || name.contains('/') {
@@ -2361,6 +2451,10 @@ impl App {
         }
         let a = self.active;
         match purpose {
+            InputPurpose::Mkdir if self.on_server(a) => {
+                let path = self.resolve(text);
+                self.start_remote_mkdir(path, a);
+            }
             InputPurpose::Mkdir => {
                 let path = self.resolve(text);
                 match ops::mkdir(&path) {
@@ -2383,6 +2477,8 @@ impl App {
                 self.panels[a].select_mask(text.trim(), select, false);
             }
             InputPurpose::Filter(_)
+            | InputPurpose::Secret(_)
+            | InputPurpose::Connect(_)
             | InputPurpose::ConflictRename { .. }
             | InputPurpose::ViewerGoto
             | InputPurpose::UserMenu { .. } => {}
@@ -2393,6 +2489,11 @@ impl App {
     fn on_confirm(&mut self, index: usize, purpose: ConfirmPurpose) -> Option<Request> {
         match purpose {
             ConfirmPurpose::Info => {}
+            ConfirmPurpose::Delete { paths, side, .. } if paths.iter().any(|p| remote::is_remote(p)) => {
+                if index == 0 {
+                    self.start_remote_delete(paths, side);
+                }
+            }
             ConfirmPurpose::Delete { paths, mode, side } => {
                 if index == 0 {
                     let title = match mode {
@@ -2420,6 +2521,9 @@ impl App {
                     self.cancel_jobs();
                     return Some(Request::Quit);
                 }
+            }
+            ConfirmPurpose::HostKey(reply) => {
+                let _ = reply.send(index == 0);
             }
         }
         None
@@ -2469,6 +2573,11 @@ impl App {
         items.push(MenuItem::new("⇄   Druhý panel", other.to_string_lossy()));
         paths.push(other);
         favorites.push(None);
+        for (item, path) in remote::server_items() {
+            items.push(item);
+            paths.push(path);
+            favorites.push(None);
+        }
         let current = &self.panels[side].path;
         let selected = favorite.map_or_else(
             || {
@@ -2602,6 +2711,9 @@ impl App {
     fn on_menu(&mut self, index: usize, purpose: MenuPurpose) -> Option<Request> {
         let a = self.active;
         match purpose {
+            MenuPurpose::Location { side, paths, .. } if paths.get(index) == Some(&remote::new_connection_item()) => {
+                self.connect_dialog(side);
+            }
             MenuPurpose::Location { side, paths, .. } => {
                 if let Some(path) = paths.get(index) {
                     self.active = side;
@@ -2653,7 +2765,9 @@ impl App {
     fn prompt(&self, width: u16) -> String {
         // A panel without files works with the file panel beside it.
         let side = if self.sides[self.active].is_files() { self.active } else { 1 - self.active };
-        let path = panel_ui::display_path(&self.panels[side].path, self.home.as_deref());
+        // Commands for a panel on a server run here, in the home directory.
+        let dir = if self.on_server(side) { self.shell_dir(side) } else { self.panels[side].path.clone() };
+        let path = panel_ui::display_path(&dir, self.home.as_deref());
         let room = usize::from(width / 2).saturating_sub(draw::width(&self.user_host) + 3).max(8);
         format!("{}:{}$ ", self.user_host, draw::fit_left(&path, room, '…'))
     }

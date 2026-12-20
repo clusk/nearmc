@@ -382,10 +382,15 @@ impl App {
             control.cancel();
         }
         let in_archive = archive::split(&panel_path).is_some();
+        let on_server = super::remote::is_remote(&panel_path);
         view.content = match (&entry, &key) {
             (Some(entry), Some(_)) if in_archive && !entry.is_dir_like() => {
                 Content::Note(vec!["Soubor v archivu".to_string(), "F3 jej rozbalí a zobrazí".to_string()])
             }
+            (Some(entry), Some(_)) if on_server && !entry.is_dir_like() => {
+                Content::Note(vec!["Soubor na serveru".to_string(), "F3 jej stáhne a zobrazí".to_string()])
+            }
+            (Some(_), Some(_)) if on_server => Content::Note(vec!["Adresář na serveru".to_string()]),
             (Some(entry), Some((path, ..))) => match entry.kind {
                 EntryKind::Dir | EntryKind::Symlink { to_dir: true, .. } => {
                     let control = Arc::new(Control::default());

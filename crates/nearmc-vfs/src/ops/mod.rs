@@ -16,6 +16,7 @@ mod data;
 mod delete;
 mod meta;
 mod misc;
+pub(crate) mod remote;
 mod transfer;
 
 #[cfg(test)]

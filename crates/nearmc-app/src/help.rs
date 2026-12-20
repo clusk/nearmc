@@ -53,6 +53,8 @@ pub const LINES: &[&str] = &[
     "Enter na archivu         otevřít zip / tar(.gz .xz .zst .bz2) jako adresář;",
     "                         uvnitř F5 rozbalí, F3 zobrazí; F5 do něj přidá",
     "Shift+F1                 zabalit vybrané (formát podle přípony názvu)",
+    "Alt+F1/F2 → server       SFTP z ~/.ssh/config nebo nové připojení;",
+    "                         F5/F6 oběma směry, F3, F7, F8, Shift+F6",
     "Shift+F5 / Shift+F6      kopie / přejmenování položky pod kurzorem",
     "Alt+F6                   odkaz: symbolický, relativní, pevný",
     "Ctrl+A                   atributy: práva rwx, setuid, setgid, sticky",

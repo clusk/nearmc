@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 rust-version = "1.100"
 license = "0BSD"
@@ -17,6 +17,7 @@ nearmc-app = { path = "crates/nearmc-app" }
 nearmc-shell = { path = "crates/nearmc-shell" }
 nearmc-viewer = { path = "crates/nearmc-viewer" }
 nearmc-find = { path = "crates/nearmc-find" }
+nearmc-net = { path = "crates/nearmc-net" }
 
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
