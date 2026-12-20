@@ -1,11 +1,14 @@
 //! Persistent settings (`~/.config/nearmc/config.toml`).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use nearmc_core::view::DEFAULT_VIEW;
 use nearmc_core::{LanguageSetting, SortMode, ViewSpec};
 use nearmc_ui::{Highlight, IconSet, LineStyle, PaletteKind};
 use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::keymap::Profile;
 
 /// View modes: Ctrl+1 … Ctrl+9, Ctrl+0.
 pub const VIEW_COUNT: usize = 10;
@@ -69,6 +72,8 @@ pub struct Association {
 pub struct Config {
     /// `auto` (from `LANG`), `cs` or `en`.
     pub language: LanguageSetting,
+    /// Keys in the panels: `far` or `mc`, changed by `[keys]`.
+    pub keymap: Profile,
     pub style: LineStyle,
     pub palette: PaletteKind,
     /// Icons in front of names: `off`, `simple` (any font) or `nerd`
@@ -85,12 +90,17 @@ pub struct Config {
     /// Commands for Enter, F3 and F4 by mask; the first rule that matches
     /// and has the command wins.
     pub associations: Vec<Association>,
+    /// Changes to the keymap: `"Ctrl+T" = "tree"`, `"Ctrl+X d" = "compare"`,
+    /// `"F8" = ""` (nothing). Action names in [`crate::keymap::Action`].
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub keys: BTreeMap<String, String>,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
             language: LanguageSetting::default(),
+            keymap: Profile::default(),
             style: LineStyle::default(),
             palette: PaletteKind::default(),
             icons: IconSet::Off,
@@ -100,6 +110,7 @@ impl Default for Config {
             views: ViewSpec::defaults(),
             highlight: Highlight::defaults(),
             associations: Vec::new(),
+            keys: BTreeMap::new(),
         }
     }
 }

@@ -23,6 +23,7 @@ use nearmc_viewer::Viewer;
 
 use crate::config::{Association, Config, PanelConfig};
 use crate::help;
+use crate::keymap::{Action as KeyAction, Keymap, Profile, Stroke};
 use crate::keys::{Key, KeyCode, Mouse, MouseKind};
 use crate::state::State;
 
@@ -445,6 +446,7 @@ enum OptionItem {
     Filter,
     Icons,
     Language,
+    Keys,
     Help,
     Quit,
 }
@@ -464,6 +466,7 @@ enum MenuPurpose {
     Styles,
     Palettes,
     Languages,
+    Keymaps,
     Icons,
     Views,
     Sorts,
@@ -611,6 +614,9 @@ pub struct App {
     pack_suffix: &'static str,
     /// Archive names typed in Shift+F1 (oldest first).
     archive_history: Vec<String>,
+    keymap: Keymap,
+    /// The first key of a two-key command (MC's `Ctrl+X`).
+    chord: Option<Stroke>,
 }
 
 impl App {
@@ -631,6 +637,7 @@ impl App {
         }
         panels[0].history.clone_from(&state.left_dirs);
         panels[1].history.clone_from(&state.right_dirs);
+        let (keymap, key_errors) = Keymap::new(config.keymap, &config.keys);
         let mut theme = Theme::new(config.style, config.palette).with_highlights(&config.highlight);
         theme.icons = config.icons;
         let watcher = {
@@ -686,9 +693,14 @@ impl App {
             peek_dirs: Vec::new(),
             pack_suffix: ".zip",
             archive_history: state.archives,
+            keymap,
+            chord: None,
         };
         app.load(0, options.left, None);
         app.load(1, options.right, None);
+        if !key_errors.is_empty() {
+            app.message(t!("Klávesy v config.toml", "Keys in config.toml"), key_errors);
+        }
         app
     }
 
@@ -1230,73 +1242,74 @@ impl App {
         }
     }
 
-    #[allow(clippy::too_many_lines, reason = "the key map reads best as one table")]
     fn panel_key(&mut self, key: Key) -> Option<Request> {
+        let stroke = Stroke::of(key);
+        if let Some(first) = self.chord.take() {
+            // The second key of a two-key command; an unknown one does nothing.
+            return self.keymap.chord(first, stroke).and_then(|action| self.panel_action(action, key));
+        }
+        // Keys that also edit the command line edit it while it has text.
         let m = key.mods;
-        let (ctrl, alt, shift) = (m.ctrl && !m.alt, m.alt && !m.ctrl, m.shift);
-        let plain = !m.ctrl && !m.alt;
+        let edits = matches!(key.code, KeyCode::Delete | KeyCode::Backspace)
+            || matches!(key.code, KeyCode::Char(_)) && !m.ctrl && !m.alt;
+        if !(edits && !self.cmdline.is_empty() && !key.keypad) {
+            if self.keymap.is_prefix(stroke) {
+                self.chord = Some(stroke);
+                return None;
+            }
+            if let Some(action) = self.keymap.get(stroke) {
+                return self.panel_action(action, key);
+            }
+        }
+        if !self.sides[self.active].is_files() {
+            self.side_key(key);
+            return None;
+        }
+        self.basic_key(key)
+    }
+
+    /// An action from the keymap.
+    fn panel_action(&mut self, action: KeyAction, key: Key) -> Option<Request> {
         let a = self.active;
-        let cmd_empty = self.cmdline.is_empty();
-        let toggle = match key.code {
-            KeyCode::Char('q') if ctrl => Some(SideKind::QuickView),
-            KeyCode::Char('l') if ctrl => Some(SideKind::Info),
-            KeyCode::Char('t') if ctrl => Some(SideKind::Tree),
+        let side = match action {
+            KeyAction::QuickView => Some(SideKind::QuickView),
+            KeyAction::Info => Some(SideKind::Info),
+            KeyAction::Tree => Some(SideKind::Tree),
             _ => None,
         };
-        if let Some(kind) = toggle {
+        if let Some(kind) = side {
             self.toggle_side(kind);
             return None;
         }
-        if !self.sides[a].is_files() {
-            if self.side_key(key) {
-                return None;
-            }
-            // A panel without files takes only keys that do not act on files.
-            let common = matches!(key.code, KeyCode::F(1 | 9 | 10 | 12) | KeyCode::Tab | KeyCode::BackTab) && plain
-                || key.code == KeyCode::Char('u') && ctrl
-                || matches!(key.code, KeyCode::F(1 | 2)) && alt;
-            if !common {
-                return None;
-            }
+        // A panel without files lends its keys to itself first, and takes
+        // only actions that do not act on files.
+        if !self.sides[a].is_files() && (self.side_key(key) || !action.without_files()) {
+            return None;
         }
-        match key.code {
-            KeyCode::F(10) if plain && !shift => return self.quit(),
-            KeyCode::F(12) if plain && !shift => self.jobs_menu(),
-            KeyCode::F(1) if plain && !shift => self.show_help(),
-            KeyCode::F(1) if plain && shift => self.pack_form(),
-            KeyCode::F(9) if plain && !shift => self.options_menu(),
-            KeyCode::Tab | KeyCode::BackTab if !m.ctrl && !m.alt => self.active = 1 - a,
-            KeyCode::Char('u') if ctrl => {
-                self.panels.swap(0, 1);
-                self.sides.swap(0, 1);
-                self.seq.swap(0, 1);
-                self.changed.swap(0, 1);
-                self.watcher.watch(0, &archive::watched(&self.panels[0].path));
-                self.watcher.watch(1, &archive::watched(&self.panels[1].path));
-                self.active = 1 - a;
-            }
-            KeyCode::Char('r') if ctrl => self.reload(a),
-            KeyCode::Char('h') if ctrl => {
+        match action {
+            KeyAction::Quit => return self.quit(),
+            KeyAction::Help => self.show_help(),
+            KeyAction::Options => self.options_menu(),
+            KeyAction::Jobs => self.jobs_menu(),
+            KeyAction::SwitchPanel => self.active = 1 - a,
+            KeyAction::SwapPanels => self.swap_panels(),
+            KeyAction::Reload => self.reload(a),
+            KeyAction::ToggleHidden => {
                 let show = !self.panels[a].show_hidden;
                 for panel in &mut self.panels {
                     panel.set_show_hidden(show);
                 }
             }
-            KeyCode::F(n @ 3..=7) if ctrl && !shift => {
-                let key = [SortKey::Name, SortKey::Extension, SortKey::Modified, SortKey::Size, SortKey::Unsorted]
-                    [usize::from(n - 3)];
-                self.panels[a].set_sort(key);
-            }
-            KeyCode::Char(c @ '0'..='9') if ctrl => {
-                // Ctrl+1 … Ctrl+9 are modes 0…8, Ctrl+0 is mode 9.
-                let digit = c.to_digit(10).map_or(0, |d| d as usize);
-                self.set_view(a, (digit + 9) % 10);
-            }
-            // Only with the kitty keyboard protocol: legacy terminals send Ctrl+I as Tab.
-            KeyCode::Char('i') if ctrl => self.filter_dialog(a),
-            KeyCode::Char('\\') if ctrl => self.load(a, PathBuf::from("/"), None),
-            KeyCode::PageUp if ctrl => self.go_parent(),
-            KeyCode::PageDown if ctrl => {
+            KeyAction::SortName => self.panels[a].set_sort(SortKey::Name),
+            KeyAction::SortExtension => self.panels[a].set_sort(SortKey::Extension),
+            KeyAction::SortTime => self.panels[a].set_sort(SortKey::Modified),
+            KeyAction::SortSize => self.panels[a].set_sort(SortKey::Size),
+            KeyAction::Unsorted => self.panels[a].set_sort(SortKey::Unsorted),
+            KeyAction::Mode(n) => self.set_view(a, usize::from(n.max(1) - 1)),
+            KeyAction::Filter => self.filter_dialog(a),
+            KeyAction::Root => self.load(a, PathBuf::from("/"), None),
+            KeyAction::Parent => self.go_parent(),
+            KeyAction::EnterDir => {
                 if self.panels[a]
                     .current()
                     .is_some_and(|e| (e.is_dir_like() && !e.is_parent()) || archive::is_archive(e))
@@ -1304,47 +1317,87 @@ impl App {
                     return self.enter();
                 }
             }
-            KeyCode::F(1) if alt => self.location_menu(0),
-            KeyCode::F(2) if alt => self.location_menu(1),
-            KeyCode::F(12) if alt => self.dir_history_menu(),
-            KeyCode::F(8) if alt => self.command_history_menu(),
-            KeyCode::Char('o') if ctrl => return Some(Request::UserScreen { cwd: self.shell_dir(a) }),
-            KeyCode::Insert if plain => {
+            KeyAction::LocationLeft => self.location_menu(0),
+            KeyAction::LocationRight => self.location_menu(1),
+            KeyAction::Hotlist => self.location_menu(a),
+            KeyAction::DirHistory => self.dir_history_menu(),
+            KeyAction::CommandHistory => self.command_history_menu(),
+            KeyAction::UserScreen => return Some(Request::UserScreen { cwd: self.shell_dir(a) }),
+            KeyAction::SelectToggle => {
                 self.panels[a].toggle_current();
                 self.panels[a].move_cursor(1);
             }
-            KeyCode::Up | KeyCode::Down if plain && shift => {
-                self.panels[a].toggle_current();
-                self.panels[a].move_cursor(if key.code == KeyCode::Up { -1 } else { 1 });
+            KeyAction::SelectGroup => self.select_dialog(true),
+            KeyAction::UnselectGroup => self.select_dialog(false),
+            KeyAction::InvertSelection => self.panels[a].invert_selection(),
+            KeyAction::QuickSearch => self.quick = Some(String::new()),
+            KeyAction::View => return self.view_current(),
+            KeyAction::ViewExternal => return self.view_external(),
+            KeyAction::Edit => return self.edit_current(),
+            KeyAction::NewFile => self.new_file_dialog(),
+            KeyAction::Copy | KeyAction::CopyAs => self.transfer_form(ops::Mode::Copy, action == KeyAction::CopyAs),
+            KeyAction::Move | KeyAction::Rename => self.transfer_form(ops::Mode::Move, action == KeyAction::Rename),
+            KeyAction::Link => self.link_form(),
+            KeyAction::Mkdir => self.mkdir_dialog(),
+            KeyAction::Trash => self.delete_dialog(DeleteMode::Trash),
+            KeyAction::Delete => self.delete_dialog(DeleteMode::Permanent),
+            KeyAction::Wipe => self.delete_dialog(DeleteMode::Wipe),
+            KeyAction::Attributes => self.attributes_form(),
+            KeyAction::Find => self.find_form(),
+            KeyAction::Compare => self.compare_form(),
+            KeyAction::UserMenu => self.user_menu(),
+            KeyAction::Pack => self.pack_form(),
+            KeyAction::OtherToCurrent => {
+                if let Some(entry) = self.panels[a].current().filter(|e| e.is_dir_like() && !e.is_parent()) {
+                    let path = self.panels[a].path.join(&entry.name);
+                    self.load(1 - a, path, None);
+                }
             }
-            KeyCode::F(3) if plain && !shift => return self.view_current(),
-            KeyCode::F(3) if alt && !shift => return self.view_external(),
-            KeyCode::F(4) if plain && !shift => return self.edit_current(),
-            KeyCode::F(4) if plain && shift => self.new_file_dialog(),
-            KeyCode::F(5) if plain => self.transfer_form(ops::Mode::Copy, shift),
-            KeyCode::F(6) if plain => self.transfer_form(ops::Mode::Move, shift),
-            KeyCode::F(6) if alt && !shift => self.link_form(),
-            KeyCode::F(7) if plain && !shift => self.mkdir_dialog(),
-            KeyCode::F(7) if alt => self.find_form(),
-            KeyCode::F(2) if plain && !shift => self.user_menu(),
-            KeyCode::F(8) if plain => self.delete_dialog(if shift { DeleteMode::Permanent } else { DeleteMode::Trash }),
-            KeyCode::Delete if plain && cmd_empty => {
-                self.delete_dialog(if shift { DeleteMode::Permanent } else { DeleteMode::Trash });
+            KeyAction::SyncOther => {
+                let path = self.panels[a].path.clone();
+                self.load(1 - a, path, None);
             }
-            KeyCode::Delete if alt && cmd_empty => self.delete_dialog(DeleteMode::Wipe),
-            KeyCode::Char('a') if ctrl => self.attributes_form(),
-            KeyCode::Enter | KeyCode::Char('j') if ctrl => self.insert_current_name(),
-            KeyCode::Char('f') if ctrl => {
+            KeyAction::InsertName => self.insert_current_name(),
+            KeyAction::InsertPath => {
                 if let Some(path) = self.panels[a].current_path() {
                     self.cmdline.insert_str(&(quote(&path.to_string_lossy()) + " "));
                 }
             }
-            KeyCode::Char('[') if ctrl => self.insert_panel_path(0),
-            KeyCode::Char(']') if ctrl => self.insert_panel_path(1),
-            KeyCode::Char('e') if ctrl => self.history_step(true),
-            KeyCode::Char('x') if ctrl => self.history_step(false),
-            KeyCode::Char('y') if ctrl => self.cmdline.clear(),
-            KeyCode::Char(c) if alt && !c.is_control() => {
+            KeyAction::InsertDir => self.insert_panel_path(a),
+            KeyAction::InsertLeftDir => self.insert_panel_path(0),
+            KeyAction::InsertRightDir => self.insert_panel_path(1),
+            KeyAction::HistoryPrev => self.history_step(true),
+            KeyAction::HistoryNext => self.history_step(false),
+            KeyAction::ClearCommand => self.cmdline.clear(),
+            KeyAction::QuickView | KeyAction::Info | KeyAction::Tree => {}
+        }
+        None
+    }
+
+    fn swap_panels(&mut self) {
+        let a = self.active;
+        self.panels.swap(0, 1);
+        self.sides.swap(0, 1);
+        self.seq.swap(0, 1);
+        self.changed.swap(0, 1);
+        self.watcher.watch(0, &archive::watched(&self.panels[0].path));
+        self.watcher.watch(1, &archive::watched(&self.panels[1].path));
+        self.active = 1 - a;
+    }
+
+    /// Keys outside the keymap: motion, Enter, typing into the command line,
+    /// Alt+letter quick search (FAR).
+    fn basic_key(&mut self, key: Key) -> Option<Request> {
+        let m = key.mods;
+        let plain = !m.ctrl && !m.alt;
+        let a = self.active;
+        let cmd_empty = self.cmdline.is_empty();
+        match key.code {
+            KeyCode::Up | KeyCode::Down if plain && m.shift => {
+                self.panels[a].toggle_current();
+                self.panels[a].move_cursor(if key.code == KeyCode::Up { -1 } else { 1 });
+            }
+            KeyCode::Char(c) if m.alt && !m.ctrl && !c.is_control() && self.keymap.alt_searches() => {
                 let panel = &mut self.panels[a];
                 let pattern = c.to_string();
                 if let Some(index) = panel.find_prefix(&pattern, panel.cursor, true) {
@@ -1394,11 +1447,6 @@ impl App {
             }
             KeyCode::Backspace if plain => self.cmdline.backspace(),
             KeyCode::Delete if plain => self.cmdline.delete(),
-            KeyCode::Char(c @ ('+' | '-' | '*')) if plain && (cmd_empty || key.keypad) => match c {
-                '+' => self.select_dialog(true),
-                '-' => self.select_dialog(false),
-                _ => self.panels[a].invert_selection(),
-            },
             KeyCode::Char(c) if plain && !c.is_control() => {
                 self.history_pos = None;
                 self.cmdline.insert(c);
@@ -1935,7 +1983,15 @@ impl App {
     }
 
     fn show_help(&mut self) {
-        let lines = help::lines().iter().map(|l| (*l).to_string()).collect();
+        let mut lines: Vec<String> = help::lines().iter().map(|l| (*l).to_string()).collect();
+        // The keys in effect, profile and [keys] included.
+        lines.push(String::new());
+        lines.push(tf!(
+            "# Klávesy v panelech (profil {})",
+            "# Keys in the panels ({} profile)",
+            self.keymap.profile.label()
+        ));
+        lines.extend(self.keymap.help_lines());
         self.layers.push(Layer::Text(TextView::new(t!("Nápověda nearmc", "nearmc help"), lines)));
     }
 
@@ -2865,6 +2921,12 @@ impl App {
                 let menu = Menu::new("Jazyk · Language", items).with_selected(current);
                 self.layers.push(Layer::Menu(menu, MenuPurpose::Languages));
             }
+            Some(OptionItem::Keys) => {
+                let items = Profile::ALL.iter().map(|p| MenuItem::new(p.label(), p.hint())).collect();
+                let current = Profile::ALL.iter().position(|p| *p == self.keymap.profile).unwrap_or(0);
+                let menu = Menu::new(t!("Klávesy", "Keys"), items).with_selected(current);
+                self.layers.push(Layer::Menu(menu, MenuPurpose::Keymaps));
+            }
             Some(OptionItem::Find) => self.find_form(),
             Some(OptionItem::Compare) => self.compare_form(),
             Some(OptionItem::UserMenu) => self.user_menu(),
@@ -2883,9 +2945,9 @@ impl App {
         let filter =
             if panel.filter().is_empty() { t!("vypnut", "off").to_string() } else { panel.filter().to_string() };
         let entries = [
-            (OptionItem::Find, t!("Hledat soubory", "Find files"), "Alt+F7".to_string()),
-            (OptionItem::Compare, t!("Porovnat adresáře", "Compare folders"), String::new()),
-            (OptionItem::UserMenu, t!("Uživatelské menu", "User menu"), "F2".to_string()),
+            (OptionItem::Find, t!("Hledat soubory", "Find files"), self.keymap.hint(KeyAction::Find)),
+            (OptionItem::Compare, t!("Porovnat adresáře", "Compare folders"), self.keymap.hint(KeyAction::Compare)),
+            (OptionItem::UserMenu, t!("Uživatelské menu", "User menu"), self.keymap.hint(KeyAction::UserMenu)),
             (OptionItem::Style, t!("Styl čar", "Line style"), brief(self.theme.style.label())),
             (OptionItem::Palette, t!("Barvy", "Colors"), self.theme.palette.label().to_string()),
             (
@@ -2898,8 +2960,9 @@ impl App {
             (OptionItem::Filter, t!("Filtr panelu", "Panel filter"), filter),
             (OptionItem::Icons, t!("Ikony", "Icons"), self.theme.icons.label().to_string()),
             (OptionItem::Language, "Jazyk · Language", self.config.language.label().to_string()),
-            (OptionItem::Help, t!("Nápověda", "Help"), "F1".to_string()),
-            (OptionItem::Quit, t!("Konec", "Quit"), "F10".to_string()),
+            (OptionItem::Keys, t!("Klávesy", "Keys"), self.keymap.profile.label().to_string()),
+            (OptionItem::Help, t!("Nápověda", "Help"), self.keymap.hint(KeyAction::Help)),
+            (OptionItem::Quit, t!("Konec", "Quit"), self.keymap.hint(KeyAction::Quit)),
         ];
         let items = entries.iter().map(|(_, label, hint)| MenuItem::new(*label, hint.clone())).collect();
         let actions = entries.iter().map(|(item, ..)| *item).collect();
@@ -2927,6 +2990,13 @@ impl App {
                 }
             }
             MenuPurpose::Views => self.set_view(a, index),
+            MenuPurpose::Keymaps => {
+                if let Some(profile) = Profile::ALL.get(index) {
+                    self.config.keymap = *profile;
+                    // Mistakes in [keys] were reported at start.
+                    self.keymap = Keymap::new(*profile, &self.config.keys).0;
+                }
+            }
             MenuPurpose::Languages => {
                 if let Some(setting) = LanguageSetting::ALL.get(index) {
                     self.config.language = *setting;
@@ -2952,6 +3022,7 @@ impl App {
                 | MenuPurpose::Views
                 | MenuPurpose::Sorts
                 | MenuPurpose::Languages
+                | MenuPurpose::Keymaps
         ) {
             self.on_setting_menu(index, &purpose);
             self.persist();
@@ -2985,7 +3056,8 @@ impl App {
             | MenuPurpose::Icons
             | MenuPurpose::Views
             | MenuPurpose::Sorts
-            | MenuPurpose::Languages => {}
+            | MenuPurpose::Languages
+            | MenuPurpose::Keymaps => {}
             MenuPurpose::Encodings => self.on_encoding(index),
             MenuPurpose::User { title, items } => return self.on_user_item(&title, items, index),
         }
@@ -3772,6 +3844,59 @@ edit = "vim %s -- %d"
         assert_eq!(app.active, 1);
         assert!(app.panel(1).history.contains(&dir.path().join("alpha")));
         assert_eq!(app.theme.palette, PaletteKind::Dracula);
+    }
+
+    /// The MC profile: F8 deletes, Ctrl+X d compares, Ctrl+S searches,
+    /// Alt+letter does not; `[keys]` changes it, mistakes are reported.
+    #[test]
+    fn mc_keys_and_changes() {
+        let dir = fixture();
+        let config = tempfile::tempdir().unwrap();
+        let config_path = config.path().join("config.toml");
+        std::fs::write(
+            &config_path,
+            "keymap = \"mc\"\n[keys]\n\"Ctrl+K\" = \"tree\"\n\"F7\" = \"\"\n\"Ctrl+Nic\" = \"quit\"\n",
+        )
+        .unwrap();
+        let mut app = App::new(Options {
+            left: dir.path().to_path_buf(),
+            right: dir.path().to_path_buf(),
+            config_path: Some(config_path.clone()),
+            waker: None,
+        });
+        settle(&mut app);
+        assert!(screen(&mut app).contains("Ctrl+Nic"), "a mistake in [keys] is shown");
+        press(&mut app, KeyCode::Esc, Mods::NONE);
+        focus(&mut app, "notes.txt");
+        press(&mut app, KeyCode::F(8), Mods::NONE);
+        assert!(screen(&mut app).contains("Trvale smazat"));
+        press(&mut app, KeyCode::Esc, Mods::NONE);
+        press(&mut app, KeyCode::Char('x'), Mods::CTRL);
+        press(&mut app, KeyCode::Char('d'), Mods::NONE);
+        assert!(screen(&mut app).contains("Porovnat adresáře"));
+        press(&mut app, KeyCode::Esc, Mods::NONE);
+        // An unknown second key does nothing, the next key works again.
+        press(&mut app, KeyCode::Char('x'), Mods::CTRL);
+        press(&mut app, KeyCode::Char('z'), Mods::NONE);
+        assert!(app.cmdline.is_empty() && app.layers.is_empty());
+        press(&mut app, KeyCode::Char('r'), Mods::ALT);
+        assert!(app.quick.is_none(), "Alt+letter is not a search in MC");
+        press(&mut app, KeyCode::Char('s'), Mods::CTRL);
+        type_text(&mut app, "rea");
+        assert_eq!(app.panel(0).current().unwrap().display, "readme.md");
+        press(&mut app, KeyCode::Esc, Mods::NONE);
+        press(&mut app, KeyCode::F(7), Mods::NONE);
+        assert!(app.layers.is_empty(), "F7 unbound by [keys]");
+        press(&mut app, KeyCode::Char('k'), Mods::CTRL);
+        assert!(app.sides.iter().any(|s| matches!(s, Side::Tree(_))), "Ctrl+K shows the tree");
+        press(&mut app, KeyCode::Char('k'), Mods::CTRL);
+        // Back to FAR from F9: saved, and Alt+letter searches again.
+        app.on_setting_menu(0, &MenuPurpose::Keymaps);
+        app.persist();
+        assert_eq!(Config::load(&config_path).keymap, Profile::Far);
+        assert_eq!(Config::load(&config_path).keys.len(), 3, "[keys] are kept");
+        press(&mut app, KeyCode::Char('r'), Mods::ALT);
+        assert_eq!(app.quick.as_deref(), Some("r"));
     }
 
     #[test]

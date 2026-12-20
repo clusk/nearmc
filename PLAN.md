@@ -528,7 +528,9 @@ Hotovo (rozpracované pro 0.9.0):
 - `state.toml` vedle `config.toml`: historie příkazů, adresářů a dialogů, aktivní panel, adresář pravého panelu.
 - i18n bez katalogů: každý text je v kódu dvakrát, `t!("česky", "in English")` a `tf!` pro formátování (nearmc-core `i18n`). Překlad tak nemůže chybět ani zastarat. Jazyk z configu (`auto` podle `LANG`/`LC_*`, `cs`, `en`), přepínání v F9 za běhu. Názvy výchozích režimů se překládají jen při zobrazení, v configu zůstávají jako data. Test `tests/english.rs` projde obrazovky v angličtině a hlídá, že na nich není čeština.
 
-Zbývá: keymap profily (FAR / MC), úprava barev palety v F9.
+- Profily kláves FAR a MC (`keymap.rs`): tabulka akcí s názvy pro config, klávesy jako `Stroke` (Shift u znaků je ve velikosti písmene), dvouklávesové příkazy (`Ctrl+X d`), změny v `[keys]` (prázdná akce klávesu uvolní). Dialogy, prohlížeč a základní pohyb v mapě nejsou. Klávesy, které píšou do příkazové řádky (znaky, Del, Backspace), platí jako příkazy jen při prázdné řádce. Nápověda F1 končí vygenerovaným seznamem platných kláves.
+
+Zbývá: úprava barev palety v F9.
 
 ### Fáze 9: GPU frontend `nearmc-desktop` (≈3 týdny)
 - Terminálový frontend je hotový jako první (viz „Změna pořadí“).

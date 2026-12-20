@@ -1,7 +1,7 @@
 //! Frontend-neutral input events. Frontends translate their native events
 //! (crossterm now, winit later) into these.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum KeyCode {
     Char(char),
     F(u8),

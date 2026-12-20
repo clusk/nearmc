@@ -17,6 +17,13 @@ Fáze 8: nastavení, palety, paměť mezi spuštěními, angličtina.
   příkazů, adresářů obou panelů a polí v dialozích, aktivní panel a adresář
   pravého panelu (levý začíná tam, kde stojí shell).
 
+- **Profily kláves FAR a MC** (`F9` → Klávesy, v configu `keymap`).
+  MC: `Ctrl+S` hledá, `F8` maže, dvouklávesové `Ctrl+X d/c/s/l/i/q/j/p`,
+  `Alt+?` hledání souborů, `Alt+O`/`Alt+I` druhý panel, `Alt+.` skryté.
+- **Vlastní klávesy** v `[keys]`: `"Ctrl+T" = "find"`, `"Ctrl+X d" = "compare"`,
+  `"F8" = ""`. Chyby v nich se ukážou po spuštění. Platné klávesy jsou
+  na konci nápovědy `F1` a v nápovědách menu `F9`.
+
 ### Změněno
 - Nastavení z `F9` se ukládá hned po výběru, ne až při ukončení.
 

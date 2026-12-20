@@ -4,6 +4,7 @@
 mod app;
 pub mod config;
 mod help;
+pub mod keymap;
 pub mod keys;
 pub mod state;
 

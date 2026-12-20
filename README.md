@@ -223,6 +223,7 @@ změnit v `F9`, a navíc:
 
 ```toml
 language = "auto"                     # auto (podle LANG) | cs | en
+keymap = "far"                        # far | mc (klávesy Midnight Commanderu)
 icons = "simple"                      # off | simple | nerd
 favorites = ["/home/uzivatel/projekty", "/mnt/c/Users"]
 
@@ -246,7 +247,20 @@ view = "chafa %p"                     # %n název bez přípony, %s vybrané
 masks = "*.md"
 view = "glow -p %f"                   # co pravidlo nemá, dodá další pravidlo
 edit = "code %f"                      # nebo výchozí chování
+
+[keys]                                # změny kláves k profilu
+"Ctrl+T" = "find"                     # klávesa → akce
+"Ctrl+X d" = "compare"                # dvě klávesy po sobě
+"Shift+F8" = ""                       # klávesa nedělá nic
 ```
+
+Klávesy panelů jsou ve dvou profilech, přepínají se v `F9` → Klávesy.
+*FAR*: `Alt+písmeno` hledá, `F8` přesouvá do koše. *MC*: hledá `Ctrl+S`,
+`F8` maže trvale, `Ctrl+X` zahajuje dvouklávesové příkazy (`Ctrl+X d`
+porovnání, `Ctrl+X c` atributy, `Ctrl+X s` odkaz), `Alt+O`/`Alt+I` posílá
+druhý panel do adresáře pod kurzorem nebo do stejného adresáře. Klávesy
+platné právě teď, i se změnami z `[keys]`, jsou na konci nápovědy `F1`
+spolu s názvy akcí pro config.
 
 Uživatelské menu `F2` je v `~/.config/nearmc/menu.toml`. Když soubor chybí,
 `F4` v menu ho vytvoří s ukázkovými položkami:
