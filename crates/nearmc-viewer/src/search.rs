@@ -336,4 +336,59 @@ mod tests {
         assert!(Pattern::new(&Query { text: "abc".into(), hex: true, ..Query::default() }, Encoding::Utf8).is_err());
         assert!(Pattern::new(&Query { text: "zz".into(), hex: true, ..Query::default() }, Encoding::Utf8).is_err());
     }
+
+    /// `text` in `encoding` (every character must be expressible).
+    fn encoded(text: &str, encoding: Encoding) -> Vec<u8> {
+        text.chars().flat_map(|c| encoding.encode(c).unwrap()).collect()
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig { cases: 64, ..Default::default() })]
+
+        /// A match is found wherever it lies, also across the edge of the
+        /// window searched in one go, forward and backward, in every kind
+        /// of encoding.
+        #[test]
+        fn matches_across_windows(
+            needle in "[aBčŘ]{1,6}",
+            // Characters before the window edge where the match starts.
+            shift in 0usize..12,
+            encoding in 0usize..4,
+            case in proptest::bool::ANY,
+            words in proptest::bool::ANY,
+        ) {
+            let encoding = [
+                Encoding::Utf8,
+                Encoding::Utf16Le,
+                Encoding::Utf16Be,
+                Encoding::Single(&tables::WINDOWS_1250),
+            ][encoding];
+            let unit = usize::try_from(encoding.unit()).unwrap();
+            let window = usize::try_from(WINDOW).unwrap();
+            let gap = if words { " " } else { "x" };
+            let before = window / unit - shift - 1;
+            let filler = encoded("x", encoding);
+            let mut data = filler.repeat(before);
+            data.extend(encoded(&format!("{gap}{needle}{gap}"), encoding));
+            data.extend(filler.repeat(40));
+            let at = (filler.len() * before + encoded(gap, encoding).len()) as u64;
+            let len = encoded(&needle, encoding).len() as u64;
+            let query = Query {
+                text: if case { needle.to_uppercase() } else { needle.clone() },
+                whole_words: words,
+                ..Query::default()
+            };
+            proptest::prop_assert_eq!(run(&data, &query, encoding, 0), Outcome::Found(at, at + len));
+            let back = Query { backward: true, ..query.clone() };
+            proptest::prop_assert_eq!(run(&data, &back, encoding, data.len() as u64), Outcome::Found(at, at + len));
+            // Not found past it.
+            proptest::prop_assert_eq!(run(&data, &query, encoding, at + encoding.unit()), Outcome::NotFound);
+            proptest::prop_assert_eq!(run(&data, &back, encoding, at), Outcome::NotFound);
+            // Glued to letters, it is no whole word.
+            if !words {
+                let whole = Query { whole_words: true, ..query };
+                proptest::prop_assert_eq!(run(&data, &whole, encoding, 0), Outcome::NotFound);
+            }
+        }
+    }
 }

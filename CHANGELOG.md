@@ -18,6 +18,10 @@ Towards 1.0: tests and speed.
   selection, snapshot tests (`insta`) of the main screens and dialogs, and
   benchmarks (`criterion`) of a directory of 100,000 entries and of drawing
   a frame.
+- Property tests of the editor: random edits against a plain model, undo
+  and redo that always lead back to the same text, and files saved and
+  read again in every encoding and line ending; and of the viewer's search
+  across the edge of the block it reads at a time.
 - More file operation tests: names that are not UTF-8, symlink loops,
   moves across file systems cancelled in the middle or with an unreadable
   file, read-only targets and folders that cannot be emptied.

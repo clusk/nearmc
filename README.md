@@ -465,8 +465,9 @@ cargo fmt --all
 cargo bench -p nearmc-core -p nearmc-vfs -p nearmc-app   # 100,000 entries, one frame
 ```
 
-Beside the unit tests there are property tests of sorting, masks, quick
-search and selection (`proptest`), snapshot tests of the main screens and
+Beside the unit tests there are property tests (`proptest`) of sorting,
+masks, quick search and selection, of editing, undo and saving in the
+editor, and of the viewer's search, snapshot tests of the main screens and
 dialogs (`insta`, Linux; after an intended change of the drawing:
 `INSTA_UPDATE=always cargo test -p nearmc-app snapshots` and check the diff)
 and file operations tested on a real file system: names that are not
