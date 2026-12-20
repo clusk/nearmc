@@ -2,7 +2,7 @@
 
 A two-panel file manager in the style of **FAR Manager 3** (with elements of Midnight Commander), written in **Rust**. It will run on **Linux, Windows and macOS** as a native application and render through the **GPU** (wgpu). The renderer is inspired by the uwterm project.
 
-> Status: phases 1–10 done (v0.11.0) for both the terminal version and the GPU window: the built-in editor and plugins in Rust (step 1); syntax highlighting and WASM plugins remain optional. Details in the “Status” sections below.
+> Status: phases 1–10 done (v0.11.0) for both the terminal version and the GPU window: the built-in editor and plugins in Rust (step 1); syntax highlighting and WASM plugins remain optional. Phase 11 (packages) is under way. Details in the “Status” sections below.
 
 ---
 
@@ -583,7 +583,17 @@ Phase 8 is done.
 ### Phase 11: Distribution
 - **Linux:** AppImage, deb, rpm, AUR, Flatpak.
 - **Windows:** self-installing exe (inspired by uwterm), winget.
-- **macOS:** `.app` in a dmg, signed and notarized, Homebrew cask.
+- **macOS:** `.app` in a dmg, Homebrew cask (unsigned, see the status).
+
+**Status:**
+- [x] Icon (`packaging/icons`, SVG with PNG sizes and `.ico` from `render.sh`): in the window (winit, Windows and X11), in the exe files (`winresource`, `build.rs`), the `.desktop` entry and the `.icns` of the app. App id `io.github.clusk.nearmc` (Wayland app id, X11 class, desktop file, AppStream, bundle id).
+- [x] Linux: deb, rpm and Arch packages from one nfpm configuration, an AppImage (appimagetool), `share/` in the archive; `packaging/linux/package.sh`.
+- [x] macOS: `nearmc.app` (both programs inside) in a dmg, `packaging/macos/package.sh`, signed ad hoc.
+- [x] Windows: the window offers to install itself for the user (`%LOCALAPPDATA%\Programs\nearmc`, Start menu, Settings → Apps with Uninstall, user `Path` with its type kept), or to update an older installed copy; "do not ask again" is remembered.
+- [x] Manifests for winget, AUR (`nearmc-bin`) and Homebrew (formula and cask) generated from `SHA256SUMS` for each release (`packaging/manifests.sh`).
+- [x] CI builds the packages on every push and tries them (installs the deb, runs the AppImage and the app from the dmg).
+- Decided (2026-12-20): no signing certificates and no publishing to winget, the AUR, Homebrew or stores; the programs stay unsigned (macOS ad hoc) and are only downloaded from GitHub Releases. The manifests are there for anyone who wants to submit them.
+- [ ] Flatpak (Flathub wants a build from source with vendored crates and a sandbox review for a file manager).
 
 ### Milestones
 

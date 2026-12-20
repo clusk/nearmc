@@ -235,8 +235,37 @@ every version. Since 0.10.0 each archive holds `nearmc` for the terminal and
 
 ```sh
 tar xzf nearmc-v*-x86_64-unknown-linux-musl.tar.gz
-install -m 755 nearmc-v*-x86_64-unknown-linux-musl/nearmc* ~/.local/bin/
+cd nearmc-v*-x86_64-unknown-linux-musl
+install -m 755 nearmc nearmc-desktop ~/.local/bin/
+cp -r share ~/.local/                         # menu entry and icon of the window
 ```
+
+Since 0.12.0 there are also packages:
+
+| File | For |
+|---|---|
+| `nearmc_X.Y.Z-1_amd64.deb` | Debian, Ubuntu (`sudo apt install ./nearmc_*.deb`) |
+| `nearmc-X.Y.Z-1.x86_64.rpm` | Fedora, openSUSE (`sudo dnf install ./nearmc-*.rpm`) |
+| `nearmc-X.Y.Z-1-x86_64.pkg.tar.zst` | Arch (`sudo pacman -U nearmc-*.pkg.tar.zst`) |
+| `nearmc-vX.Y.Z-x86_64.AppImage` | any Linux with glibc 2.35+: `chmod +x` and run |
+| `nearmc-vX.Y.Z-universal-apple-darwin.dmg` | macOS: drag `nearmc.app` to Applications |
+| `package-manifests-vX.Y.Z.tar.gz` | ready manifests for winget, the AUR (`nearmc-bin`) and a Homebrew tap, for anyone who wants to submit them (nearmc itself is not in those repositories) |
+
+**Windows:** `nearmc-desktop.exe` started from the unpacked zip offers to
+install itself for the current user: into `%LOCALAPPDATA%\Programs\nearmc`
+with `nearmc.exe`, the Start menu, Settings → Apps (with Uninstall) and the
+user's `Path`, so `nearmc` works in a new terminal. A newer download offers
+to update the installed copy. `nearmc-desktop.exe --install` does the same
+without asking.
+
+The programs are **not signed**, so the systems ask once:
+
+- **Windows:** SmartScreen says "Windows protected your PC": More info →
+  Run anyway.
+- **macOS:** the first start of `nearmc.app` is refused; then System
+  Settings → Privacy & Security → Open Anyway (or
+  `xattr -dr com.apple.quarantine /Applications/nearmc.app`). The programs
+  from the `.tar.gz` archive need the same `xattr -d com.apple.quarantine`.
 
 ### From source
 

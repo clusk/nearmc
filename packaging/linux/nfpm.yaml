@@ -1,0 +1,74 @@
+# deb, rpm and Arch packages of nearmc, built by the release workflow:
+#   VERSION=0.11.0 NEARMC_TUI=… NEARMC_DESKTOP=… nfpm package -f packaging/linux/nfpm.yaml -p deb
+# Paths are relative to the repository root.
+name: nearmc
+arch: amd64
+platform: linux
+version: ${VERSION}
+release: 1
+section: utils
+priority: optional
+maintainer: nearmc developers <nearmc@users.noreply.github.com>
+description: |
+  Two-panel file manager in the style of FAR Manager.
+  nearmc runs in a terminal; nearmc-desktop is its own GPU-drawn window
+  with a built-in terminal.
+vendor: nearmc
+homepage: https://github.com/clusk/nearmc
+license: 0BSD
+
+# The window loads these at run time (X11 or Wayland, Vulkan or OpenGL),
+# so they are recommendations rather than hard dependencies.
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.35)
+      - libgcc-s1
+    recommends:
+      - libvulkan1
+      - libxkbcommon0
+      - libwayland-client0
+  rpm:
+    depends:
+      - glibc
+      - libgcc
+    recommends:
+      - vulkan-loader
+      - libxkbcommon
+      - libwayland-client
+  archlinux:
+    depends:
+      - glibc
+      - gcc-libs
+
+contents:
+  - src: ${NEARMC_TUI}
+    dst: /usr/bin/nearmc
+    file_info:
+      mode: 0755
+  - src: ${NEARMC_DESKTOP}
+    dst: /usr/bin/nearmc-desktop
+    file_info:
+      mode: 0755
+  - src: packaging/linux/io.github.clusk.nearmc.desktop
+    dst: /usr/share/applications/io.github.clusk.nearmc.desktop
+  - src: packaging/linux/io.github.clusk.nearmc.metainfo.xml
+    dst: /usr/share/metainfo/io.github.clusk.nearmc.metainfo.xml
+  - src: packaging/icons/nearmc.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/io.github.clusk.nearmc.svg
+  - src: packaging/icons/nearmc-256.png
+    dst: /usr/share/icons/hicolor/256x256/apps/io.github.clusk.nearmc.png
+  - src: packaging/icons/nearmc-128.png
+    dst: /usr/share/icons/hicolor/128x128/apps/io.github.clusk.nearmc.png
+  - src: packaging/icons/nearmc-64.png
+    dst: /usr/share/icons/hicolor/64x64/apps/io.github.clusk.nearmc.png
+  - src: packaging/icons/nearmc-48.png
+    dst: /usr/share/icons/hicolor/48x48/apps/io.github.clusk.nearmc.png
+  - src: packaging/icons/nearmc-32.png
+    dst: /usr/share/icons/hicolor/32x32/apps/io.github.clusk.nearmc.png
+  - src: packaging/icons/nearmc-16.png
+    dst: /usr/share/icons/hicolor/16x16/apps/io.github.clusk.nearmc.png
+  - src: LICENSE
+    dst: /usr/share/licenses/nearmc/LICENSE
+  - src: README.md
+    dst: /usr/share/doc/nearmc/README.md

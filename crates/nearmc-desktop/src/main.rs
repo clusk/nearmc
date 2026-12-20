@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use nearmc_app::{App, Buffer, Config, Key, KeyCode, Mods, Mouse, MouseKind, Options, Rect, Request, State};
-use nearmc_core::t;
+use nearmc_core::{t, tf};
 use nearmc_desktop::console::Console;
 use nearmc_desktop::gpu::Gpu;
+use nearmc_desktop::install;
 use nearmc_desktop::smooth::{Region, Smoother};
 use nearmc_desktop::terminal::{MouseButton as TermButton, SelectionKind};
 use nearmc_desktop::{FontConfig, Frame, GridRenderer, input};
@@ -20,7 +21,7 @@ use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::ModifiersState;
-use winit::window::{Window, WindowId};
+use winit::window::{Icon, Window, WindowId};
 
 /// Clicks closer together than this make a double (triple) click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -47,6 +48,15 @@ fn main() -> Result<()> {
             }
             Some("-V" | "--version") => {
                 println!("nearmc-desktop {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
+            Some(install::UNINSTALL_FLAG) => {
+                install::uninstall();
+                return Ok(());
+            }
+            Some(install::INSTALL_FLAG) => {
+                let dir = install::install().map_err(anyhow::Error::msg)?;
+                println!("{}", dir.display());
                 return Ok(());
             }
             _ => dirs.push(PathBuf::from(arg)),
@@ -190,10 +200,20 @@ impl Desktop {
     }
 
     fn open_window(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        let icon = nearmc_desktop::icon::rgba().and_then(|(rgba, w, h)| Icon::from_rgba(rgba, w, h).ok());
         let attributes = Window::default_attributes()
             .with_title("nearmc")
+            .with_window_icon(icon)
             .with_inner_size(LogicalSize::new(1200.0, 760.0))
             .with_min_inner_size(LogicalSize::new(400.0, 240.0));
+        // Wayland's app id and X11's class: the desktop finds the
+        // `.desktop` file (and the icon) by it.
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let attributes = winit::platform::wayland::WindowAttributesExtWayland::with_name(
+            attributes,
+            nearmc_desktop::icon::APP_ID,
+            "nearmc",
+        );
         let window = Arc::new(event_loop.create_window(attributes).context("cannot open a window")?);
         let instance = Gpu::instance();
         let surface = instance.create_surface(Arc::clone(&window)).context("no drawing surface")?;
@@ -236,6 +256,16 @@ impl Desktop {
         self.console = Some(console);
         let mut app = app;
         app.set_font_families(nearmc_desktop::font::monospace_families());
+        // A downloaded exe on Windows offers to install itself.
+        if !app.install_offer_declined()
+            && let Some(offer) = install::offer()
+        {
+            let from = match &offer {
+                install::Offer::Install => None,
+                install::Offer::Update { from } => Some(from.as_str()),
+            };
+            app.offer_install(from, install::VERSION);
+        }
         self.app = Some(app);
         self.apply_font();
         self.resize_console();
@@ -452,11 +482,41 @@ impl Desktop {
         }
     }
 
+    /// Installs this program for the user and tells how it went.
+    fn install(&mut self) {
+        let Some(app) = &mut self.app else { return };
+        match install::install() {
+            Ok(dir) => app.inform(
+                t!("Instalace", "Installation"),
+                vec![
+                    tf!("nearmc je nainstalovaný v {}.", "nearmc is installed in {}.", dir.display()),
+                    t!(
+                        "Spustíte ho z nabídky Start, v novém terminálu příkazem nearmc.",
+                        "Start it from the Start menu, or with nearmc in a new terminal."
+                    )
+                    .to_string(),
+                ],
+            ),
+            Err(err) => app.notify(
+                t!("Instalace", "Installation"),
+                vec![
+                    err,
+                    t!(
+                        "Běží nainstalovaný nearmc? Zavřete ho a zkuste to znovu.",
+                        "Is the installed nearmc running? Close it and try again."
+                    )
+                    .to_string(),
+                ],
+            ),
+        }
+    }
+
     /// Does what the app asked for; `false` means quit.
     fn fulfil(&mut self, request: Request) -> bool {
         match request {
             Request::Quit => return false,
             Request::Open(path) => open(&path),
+            Request::Install => self.install(),
             Request::Copy(text) => self.clipboard.set(text),
             Request::Paste => {
                 if let (Some(text), Some(app)) = (self.clipboard.get(), &mut self.app) {

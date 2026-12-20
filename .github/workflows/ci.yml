@@ -51,3 +51,41 @@ jobs:
           rustup default stable
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked --no-fail-fast
+
+  packages:
+    name: Packages (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-22.04
+          - name: macOS
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - run: cargo build --release --locked -p nearmc-tui -p nearmc-desktop
+      - name: deb, rpm, Arch, AppImage
+        if: runner.os == 'Linux'
+        run: |
+          packaging/linux/package.sh 0.0.0 target/release/nearmc target/release/nearmc-desktop dist
+          dpkg-deb --info dist/*.deb
+          dpkg-deb --contents dist/*.deb
+          sudo apt-get install -y ./dist/*.deb
+          nearmc --version
+          nearmc-desktop --version
+          ./dist/*.AppImage --appimage-extract > /dev/null
+          squashfs-root/AppRun --version
+      - name: nearmc.app in a dmg
+        if: runner.os == 'macOS'
+        run: |
+          packaging/macos/package.sh 0.0.0 target/release/nearmc-desktop target/release/nearmc dist
+          hdiutil attach dist/*.dmg -mountpoint /tmp/nearmc-dmg
+          /tmp/nearmc-dmg/nearmc.app/Contents/MacOS/nearmc-desktop --version
+          /tmp/nearmc-dmg/nearmc.app/Contents/MacOS/nearmc --version
+          hdiutil detach /tmp/nearmc-dmg

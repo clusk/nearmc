@@ -26,12 +26,19 @@ pollster = "0.4"
 wgpu = "27"
 winit = "0.30"
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+png = "0.18"
+
+[target.'cfg(windows)'.dependencies]
+mslnk = "0.1.8"
+winreg = "0.56"
 
 [dev-dependencies]
 tempfile.workspace = true
-png = "0.18"
 nearmc-shell.workspace = true
 ratatui-core.workspace = true
+
+[build-dependencies]
+winresource = "0.1"
 
 [lints]
 workspace = true

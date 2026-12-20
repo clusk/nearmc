@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.clusk.nearmc</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>0BSD</project_license>
+  <name>nearmc</name>
+  <summary>Two-panel file manager in the style of FAR Manager</summary>
+  <summary xml:lang="cs">Dvoupanelový správce souborů ve stylu FAR Manageru</summary>
+  <description>
+    <p>
+      nearmc is a keyboard-driven two-panel file manager with the look of
+      Midnight Commander and the controls of FAR Manager. It runs in a
+      terminal (nearmc) and in its own GPU-drawn window with a built-in
+      terminal (nearmc-desktop).
+    </p>
+    <ul>
+      <li>Copying, moving and deleting in the background with progress</li>
+      <li>Archives as folders, SFTP with ~/.ssh/config</li>
+      <li>Viewer, built-in editor, file search and folder comparison</li>
+      <li>Plugins in Rust: checksums, a git status column</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.clusk.nearmc.desktop</launchable>
+  <url type="homepage">https://github.com/clusk/nearmc</url>
+  <url type="bugtracker">https://github.com/clusk/nearmc/issues</url>
+  <developer id="io.github.clusk">
+    <name>nearmc developers</name>
+  </developer>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/clusk/nearmc/master/docs/img/hero.png</image>
+      <caption>Two panels</caption>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>nearmc</binary>
+    <binary>nearmc-desktop</binary>
+  </provides>
+  <releases>
+    <release version="0.11.0" date="2026-12-20"/>
+  </releases>
+</component>

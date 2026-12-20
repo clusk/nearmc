@@ -254,6 +254,8 @@ fn fulfil(
             app.after_external();
         }
         Request::Open(path) => open(&path),
+        // Only the window offers to install itself.
+        Request::Install => {}
         Request::Copy(text) => copy_to_terminal(&text),
         Request::Paste => {
             if let Some(text) = app.clipboard().map(str::to_owned) {

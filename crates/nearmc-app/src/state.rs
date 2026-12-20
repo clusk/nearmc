@@ -32,6 +32,10 @@ pub struct State {
     pub masks: Vec<String>,
     pub roots: Vec<String>,
     pub archives: Vec<String>,
+    /// "Do not ask again" to installing the downloaded window program
+    /// (Windows).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_install_offer: bool,
 }
 
 impl State {

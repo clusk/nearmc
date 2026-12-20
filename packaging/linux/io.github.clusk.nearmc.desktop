@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=nearmc
+GenericName=File Manager
+GenericName[cs]=Správce souborů
+Comment=Two-panel file manager in the style of FAR Manager
+Comment[cs]=Dvoupanelový správce souborů ve stylu FAR Manageru
+Exec=nearmc-desktop %F
+Icon=io.github.clusk.nearmc
+Terminal=false
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+Keywords=files;folders;commander;far;mc;sftp;
+StartupNotify=true
+StartupWMClass=io.github.clusk.nearmc

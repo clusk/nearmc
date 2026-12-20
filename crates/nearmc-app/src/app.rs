@@ -78,6 +78,9 @@ pub enum Request {
     Paste,
     /// Open with the system's default application.
     Open(PathBuf),
+    /// Install the running program for the user (the window on Windows,
+    /// after [`App::offer_install`]).
+    Install,
 }
 
 /// Result of handling an input event.
@@ -154,6 +157,8 @@ enum InputPurpose {
 
 enum ConfirmPurpose {
     Info,
+    /// Install / Not now / Do not ask again.
+    Install,
     Delete {
         paths: Vec<PathBuf>,
         mode: DeleteMode,
@@ -678,6 +683,8 @@ pub struct App {
     clipboard: Option<(String, bool)>,
     /// Where the editor's text was drawn (for clicks).
     editor_area: Rect,
+    /// The user said not to offer installing (Windows window).
+    no_install_offer: bool,
     /// Plugins compiled in, and which are on.
     plugins: nearmc_plugins::Registry,
     /// The operation `guard` let through, for the next job.
@@ -793,6 +800,7 @@ impl App {
             peek_dirs: Vec::new(),
             pack_suffix: ".zip",
             archive_history: state.archives,
+            no_install_offer: state.no_install_offer,
             keymap,
             chord: None,
         };
@@ -851,7 +859,45 @@ impl App {
             masks: self.mask_history.clone(),
             roots: self.root_history.clone(),
             archives: self.archive_history.clone(),
+            no_install_offer: self.no_install_offer,
         }
+    }
+
+    /// Whether the user said not to offer installing again.
+    #[must_use]
+    pub fn install_offer_declined(&self) -> bool {
+        self.no_install_offer
+    }
+
+    /// Asks whether to install the running program (`update_from`: the
+    /// installed version it would replace). Install gives
+    /// [`Request::Install`].
+    pub fn offer_install(&mut self, update_from: Option<&str>, version: &str) {
+        let lines = match update_from {
+            None => vec![
+                t!("Nainstalovat nearmc pro tohoto uživatele?", "Install nearmc for this user?").to_string(),
+                t!(
+                    "Do nabídky Start, do Nastavení → Aplikace a do Path (nearmc v terminálu).",
+                    "Into the Start menu, Settings → Apps and Path (nearmc in a terminal)."
+                )
+                .to_string(),
+            ],
+            Some(from) => vec![tf!(
+                "Aktualizovat nainstalovaný nearmc {} na {}?",
+                "Update the installed nearmc {} to {}?",
+                from,
+                version
+            )],
+        };
+        let buttons = t!(&["Instalovat", "Teď ne", "Už se neptat"], &["Install", "Not now", "Do not ask again"]);
+        let dialog = ConfirmDialog::new(t!("Instalace", "Installation"), lines, buttons, false);
+        self.layers.push(Layer::Confirm(dialog, ConfirmPurpose::Install));
+    }
+
+    /// Shows news from the frontend that is not an error (the result of
+    /// [`Request::Install`]).
+    pub fn inform(&mut self, title: &str, lines: Vec<String>) {
+        self.message_with(title, lines, false);
     }
 
     #[must_use]
@@ -2911,6 +2957,11 @@ impl App {
     fn on_confirm(&mut self, index: usize, purpose: ConfirmPurpose) -> Option<Request> {
         match purpose {
             ConfirmPurpose::Info => {}
+            ConfirmPurpose::Install => match index {
+                0 => return Some(Request::Install),
+                2 => self.no_install_offer = true,
+                _ => {}
+            },
             ConfirmPurpose::Delete { paths, side, .. } if paths.iter().any(|p| remote::is_remote(p)) => {
                 if index == 0 {
                     self.start_remote_delete(paths, side);
@@ -3538,6 +3589,21 @@ mod tests {
     use super::*;
     use crate::config::FontSettings;
     use crate::keys::Mods;
+
+    #[test]
+    fn the_install_offer() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app_in(dir.path());
+        app.offer_install(None, "1.0.0");
+        assert!(app.handle_key(Key::new(KeyCode::Enter, Mods::NONE)).request.is_some_and(|r| r == Request::Install));
+        app.offer_install(Some("0.9.0"), "1.0.0");
+        assert!(screen(&mut app).contains("0.9.0"));
+        press(&mut app, KeyCode::Right, Mods::NONE);
+        press(&mut app, KeyCode::Right, Mods::NONE);
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        assert!(app.install_offer_declined());
+        assert!(app.state().no_install_offer, "remembered");
+    }
 
     #[test]
     fn normalizing_and_quoting() {

@@ -1,7 +1,9 @@
 # Pushing a tag vX.Y.Z builds nearmc for Linux, Windows and macOS and
 # publishes a GitHub release with the binaries and notes from CHANGELOG.md.
 # Each archive holds both programs: nearmc (terminal) and nearmc-desktop
-# (window).
+# (window). Linux also gets deb, rpm, Arch packages and an AppImage, macOS
+# nearmc.app in a dmg, and the release carries manifests for winget, the AUR
+# and Homebrew. The programs are not signed (no developer accounts).
 name: Release
 
 on:
@@ -111,37 +113,56 @@ jobs:
             cargo build --release --locked -p nearmc-tui --target ${{ matrix.target }}
             cargo build --release --locked -p nearmc-desktop --target ${{ matrix.desktop }}
           fi
-      - name: Package
+      - name: Archive
         run: |
           name="nearmc-$TAG-${{ matrix.target }}"
-          mkdir "$name"
+          mkdir "$name" dist
           cp README.md CHANGELOG.md LICENSE "$name/"
           if [ "${{ runner.os }}" = Windows ]; then
             cp "target/${{ matrix.target }}/release/nearmc.exe" "$name/"
             cp "target/${{ matrix.desktop }}/release/nearmc-desktop.exe" "$name/"
-            7z a "$name.zip" "$name" > /dev/null
-            echo "ASSET=$name.zip" >> "$GITHUB_ENV"
+            7z a "dist/$name.zip" "$name" > /dev/null
           else
             cp "target/${{ matrix.target }}/release/nearmc" "$name/"
             cp "target/${{ matrix.desktop }}/release/nearmc-desktop" "$name/"
-            tar czf "$name.tar.gz" "$name"
-            echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
+            if [ "${{ runner.os }}" = Linux ]; then
+              # The menu entry and icons, laid out as under /usr or ~/.local.
+              packaging/linux/stage-share.sh "$name/share"
+            fi
+            tar czf "dist/$name.tar.gz" "$name"
           fi
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          packaging/linux/package.sh "${TAG#v}" \
+            "target/${{ matrix.target }}/release/nearmc" \
+            "target/${{ matrix.desktop }}/release/nearmc-desktop" dist
+      - name: nearmc.app in a dmg (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          packaging/macos/package.sh "${TAG#v}" \
+            "target/${{ matrix.desktop }}/release/nearmc-desktop" \
+            "target/${{ matrix.target }}/release/nearmc" dist
       - name: Upload to the release
-        run: gh release upload "$TAG" "$ASSET" --clobber
+        run: gh release upload "$TAG" dist/* --clobber
 
   publish:
     name: Publish
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - name: Checksums and publishing
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+      - name: Checksums and package manager manifests
         run: |
-          mkdir dist && cd dist
-          gh release download "$TAG" --pattern 'nearmc-*'
-          sha256sum nearmc-* > SHA256SUMS
-          cat SHA256SUMS
-          gh release upload "$TAG" SHA256SUMS --clobber
+          mkdir dist
+          (cd dist && gh release download "$TAG" --pattern 'nearmc*' && sha256sum nearmc* > SHA256SUMS && cat SHA256SUMS)
+          packaging/manifests.sh "${TAG#v}" dist/SHA256SUMS manifests
+          tar czf "dist/package-manifests-$TAG.tar.gz" -C manifests .
+          gh release upload "$TAG" dist/SHA256SUMS "dist/package-manifests-$TAG.tar.gz" --clobber
+      - name: Publishing
+        run: |
           case "$TAG" in
             *-*) gh release edit "$TAG" --draft=false ;;
             *) gh release edit "$TAG" --draft=false --latest ;;

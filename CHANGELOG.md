@@ -5,6 +5,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- An application icon: in the window's title bar and taskbar, in the
+  Windows exe files, the Linux menu and the macOS app.
+- **Linux packages** built for every release: deb, rpm, Arch and an
+  AppImage, with a menu entry (`io.github.clusk.nearmc.desktop`), AppStream
+  data and icons. The archive carries them in `share/` too.
+- **macOS:** `nearmc.app` in a dmg (signed ad hoc, not notarized).
+- **Windows:** `nearmc-desktop.exe` offers to install itself for the user
+  (Start menu, Settings → Apps with Uninstall, `Path`), or to update the
+  installed copy; `--install` and `--uninstall` on the command line.
+- Each release carries ready manifests for winget, the AUR (`nearmc-bin`)
+  and a Homebrew tap (formula `nearmc`, cask `nearmc-desktop`) for anyone who
+  wants to submit them. The programs are not signed.
+- CI builds and tries the packages on every push.
+
 ## [0.11.0] – 2026-12-20
 
 Phase 10: the built-in editor and plugins in Rust.
