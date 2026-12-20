@@ -536,3 +536,32 @@ fn mkdir_makes_parents() {
     mkdir(&dir.path().join("a/b/c")).unwrap();
     assert!(mkdir(&dir.path().join("a")).is_err());
 }
+
+#[test]
+fn compares_contents() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+    fs::create_dir_all(&a).unwrap();
+    fs::create_dir_all(&b).unwrap();
+    let big = vec![7u8; (1 << 20) + 5];
+    let mut changed = big.clone();
+    *changed.last_mut().unwrap() = 8;
+    for (name, left, right) in [
+        ("same.bin", big.as_slice(), big.as_slice()),
+        ("late.bin", big.as_slice(), changed.as_slice()),
+        ("size.txt", b"abc".as_slice(), b"abcd".as_slice()),
+        ("empty", b"".as_slice(), b"".as_slice()),
+    ] {
+        fs::write(a.join(name), left).unwrap();
+        fs::write(b.join(name), right).unwrap();
+    }
+    let names = ["same.bin", "late.bin", "size.txt", "empty", "missing"];
+    let pairs: Vec<(PathBuf, PathBuf)> = names.iter().map(|n| (a.join(n), b.join(n))).collect();
+    let control = Control::default();
+    let mut ui = Script::default();
+    let report = compare(&pairs, &control, &mut ui);
+    assert_eq!(report.different, [a.join("late.bin"), a.join("size.txt"), a.join("missing")]);
+    assert_eq!(report.errors.len(), 1, "the missing file is an error");
+    assert_eq!(report.done, 5);
+    assert_eq!(ui.last.done_items, 5);
+}

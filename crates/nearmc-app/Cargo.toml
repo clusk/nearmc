@@ -9,6 +9,7 @@ authors.workspace = true
 
 [dependencies]
 nearmc-core.workspace = true
+nearmc-find.workspace = true
 nearmc-ui.workspace = true
 nearmc-vfs.workspace = true
 nearmc-viewer.workspace = true

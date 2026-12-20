@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 pub use delete::{DeleteMode, delete};
-pub use misc::{LinkKind, chmod, link, measure, mkdir, relative_path, sizes, unique_name};
+pub use misc::{LinkKind, chmod, compare, link, measure, mkdir, relative_path, sizes, unique_name};
 pub use transfer::{Existing, Mode, TransferOptions, transfer};
 
 /// Lets the UI pause or cancel a running operation.
@@ -115,6 +115,8 @@ pub struct Report {
     pub cancelled: bool,
     /// Measured sizes ([`sizes`]).
     pub sizes: Vec<(PathBuf, TreeSize)>,
+    /// The first file of every pair whose contents differ ([`compare`]).
+    pub different: Vec<PathBuf>,
 }
 
 /// A target that already exists.
@@ -377,7 +379,13 @@ impl<'a> Ctx<'a> {
     }
 
     pub(crate) fn into_report(self, done: usize) -> Report {
-        Report { done, errors: self.errors, cancelled: self.control.is_cancelled(), sizes: Vec::new() }
+        Report {
+            done,
+            errors: self.errors,
+            cancelled: self.control.is_cancelled(),
+            sizes: Vec::new(),
+            different: Vec::new(),
+        }
     }
 }
 

@@ -90,6 +90,7 @@ Jen inspirace a zdroj kódu ke zkopírování, žádná vazba mezi projekty.
 | Kódování (prohlížeč souborů) | vlastní tabulky jednobajtových kódování (`encoding_rs` nemá CP852 ani CP437) | všude |
 | Velké soubory | čtení po blocích s LRU mezipamětí (`memmap2` by potřeboval `unsafe`) | všude |
 | Hledání bajtů | `memchr` | všude |
+| Hledání souborů | `ignore` (souběžný průchod, `.gitignore`), `regex` (bajtové regulární výrazy) | všude |
 | Volné místo na disku | `fs4` (statvfs / GetDiskFreeSpaceEx) | všude |
 | Koš | `trash` | všude |
 | Terminál | `alacritty_terminal`, `portable-pty` (kód zkopírovaný z uwterm) | všude |
@@ -124,6 +125,7 @@ nearmc/
 │   │                       Editor → kreslí do ratatui Buffer
 │   ├── nearmc-viewer       prohlížeč: zdroj po blocích, kódování a jejich odhad,
 │   │                       hledání (i hex), rozvržení textu a hex, kreslení
+│   ├── nearmc-find         hledání souborů: kritéria, souběžný průchod, obsah po blocích
 │   ├── nearmc-app          App state, Action, keymap, update smyčka, job engine
 │   ├── nearmc-config       config, keymap profily, témata, historie
 │   ├── nearmc-render       wgpu renderer mřížky (kód zkopírovaný z uwterm), fonty,
@@ -412,6 +414,16 @@ Hotovo (crates `nearmc-core`, `nearmc-vfs`, `nearmc-ui`, `nearmc-app`, `nearmc-t
 - **Tail:** jednou za 500 ms se zkontroluje velikost a čas souboru. Když je vidět konec, pohled jde za ním.
 - **Postranní panely** (`app/sides.rs`): druhý panel může být místo souborů rychlý náhled, info nebo strom. Náhled adresáře spočítá velikost ve vlákně, info se obnovuje po 2 s (`fs4::statvfs`, `/proc/self/mountinfo`, `/proc/meminfo`). Strom načítá větve líně, souborový panel vedle jde za kurzorem a cíl kopie je adresář vybraný ve stromu.
 - **Zatím chybí:** výběr a kopírování textu z prohlížeče, regulární výrazy v hledání, víc oken prohlížeče najednou (FAR `Ctrl+F6`), info o paměti na Windows a macOS.
+
+**Fáze 6 (Hledání a pokročilé funkce) – hotovo v TUI (v0.6.0):**
+- **Crate `nearmc-find`** nezávislý na aplikaci: `Criteria` (maska, obsah, velikost, datum, volby průchodu), `Matcher` (text přes `Needle` z prohlížeče, nebo `regex::bytes`), `Search` (vlákno s `ignore::WalkParallel`, výsledky ve sdíleném `Vec` pod zámkem, čítače atomicky, `Drop` hledání zruší).
+- **Obsah:** první 1 MiB rozhodne o kódování (`encoding::detect`), pak se čte po 1 MiB s překryvem délky vzoru, řádky se počítají průběžně. Text v režimu „automaticky“ se hledá v odhadnutém kódování (binární soubory jako UTF-8), „všechna“ zkusí každé kódování s jiným zápisem. Regex pracuje po celých řádcích (blok se ořízne na posledním konci řádku, řádek nejvýš 8 MiB). Jiná kódování než UTF-8 se pro regex dekódují a pozice se přepočítají zpět na bajty.
+- `.gitignore` platí jako v ripgrepu jen v git repozitáři. `/proc`, `/sys` a `/dev` se přeskakují, pokud hledání nezačíná uvnitř.
+- **Výsledky** (`app/find.rs`): vrstva s vlastním widgetem `ListDialog` (seznam, stavové řádky, tlačítka), plní se při každém `poll`, čítače se překreslují po 150 ms. `F3` otevře prohlížeč s nálezem (`show_match`) a předá dotaz pro `Shift+F7`.
+- **Dočasný panel:** `Panel::temporary` (titulek) a položky pojmenované relativní cestou, takže `panel.path.join(name)` platí všude a operace fungují beze změny. Obnova místo čtení adresáře znovu načte metadata položek ve vlákně (`local::stat_all`), zmizelé vypadnou.
+- **Porovnání** (`app/compare.rs`): podle jména, velikosti a času v paměti, obsah po 1 MiB jako úloha (`ops::compare`) s oknem průběhu.
+- **Uživatelské menu** (`app/usermenu.rs`): `menu.toml` přes serde, podmenu jako vrstvy menu nad sebou (kaskádovitě), dotazy `%{…}` jako řada vstupních dialogů, příkaz přes `Request::Shell` v trvalém shellu.
+- **Zatím chybí:** uložení výsledků hledání do souboru, hledání v archivech (přijde s fází 7), porovnání podadresářů rekurzivně, úprava uživatelského menu přímo v menu (`Ins`/`Del` jako ve FARu), menu pro konkrétní adresář.
 
 Z fáze 2 zbývá jen to, co terminál neumí: KeyBar podle držených modifikátorů a drag & drop přijdou s GPU frontendem.
 

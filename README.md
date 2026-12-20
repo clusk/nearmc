@@ -83,6 +83,26 @@ stylu lynx: `→` vstoupí do adresáře, `←` vrátí o úroveň výš.
   `→`/`←` otevírají a zavírají větve. `F5` míří do adresáře vybraného
   ve stromu.
 
+**Hledání, porovnání a uživatelské menu**
+- **`Alt+F7` hledání souborů** (nový crate `nearmc-find`): masky, text
+  s rozlišením velikosti písmen, celými slovy, **regulárními výrazy** nebo
+  jako bajty v hex, ve zvoleném kódování (automaticky, všechna, UTF-8,
+  Windows-1250, UTF-16). Dál velikost od–do a datum změny (`1.12.2026`,
+  `dnes`, `7d`, `12h`), podadresáře, skryté soubory, odkazy a **`.gitignore`**.
+- Prochází se souběžně na všech jádrech, výsledky přibývají za chodu
+  i s nalezeným řádkem. Velké soubory se čtou po 1MiB blocích, takže stačí
+  i na gigabajtové logy.
+- Z výsledků: `Enter` přejde na soubor, `F3` ho otevře v prohlížeči přímo
+  na nálezu (a `Shift+F7` hledá dál), `F4` v editoru. **`P` dá výsledky do
+  dočasného panelu**, kde fungují všechny operace (`F5`, `F8`, výběr…)
+  a `..` vede zpět do adresáře.
+- **Porovnání adresářů** (`F9`): vybere, co druhý panel nemá, a podle volby
+  novější soubory, soubory jiné velikosti, nebo soubory s jiným obsahem
+  (ten se porovná na pozadí s oknem průběhu).
+- **Uživatelské menu `F2`** ze souboru `menu.toml` vedle configu (`F4` v menu
+  ho otevře): klávesy, podmenu, masky, makra `%f %p %d %n %s` pro aktivní
+  a `%F %P %D %N %S` pro druhý panel a dotazy `%{Otázka:výchozí}`.
+
 **Příkazová řádka a shell**
 - **Trvalý shell** (bash nebo zsh): za panely běží jeden shell po celou dobu,
   takže proměnné, aliasy, funkce i historie přežívají mezi příkazy.
@@ -124,6 +144,8 @@ stylu lynx: `→` vstoupí do adresáře, `←` vrátí o úroveň výš.
 | ![Hex režim prohlížeče](docs/img/hex.png) | ![Rychlý náhled Ctrl+Q](docs/img/quickview.png) |
 | Binární soubor se otevře v hex režimu | `Ctrl+Q`: rychlý náhled souboru pod kurzorem v druhém panelu |
 | ![Strom adresářů Ctrl+T](docs/img/tree.png) | ![Info panel Ctrl+L](docs/img/info.png) |
+| ![Výsledky hledání Alt+F7 s nalezenými řádky](docs/img/find.png) | ![Výsledky hledání v dočasném panelu](docs/img/find-panel.png) |
+| ![Porovnání adresářů s vybranými rozdíly](docs/img/compare.png) | ![Uživatelské menu F2 s podmenu](docs/img/usermenu.png) |
 | `Ctrl+T`: strom adresářů, souborový panel jde za vybraným adresářem | `Ctrl+L`: disk, volné místo, paměť a souhrn adresáře |
 
 ## Instalace
@@ -206,6 +228,30 @@ view = "glow -p %f"                   # co pravidlo nemá, dodá další pravidl
 edit = "code %f"                      # nebo výchozí chování
 ```
 
+Uživatelské menu `F2` je v `~/.config/nearmc/menu.toml`. Když soubor chybí,
+`F4` v menu ho vytvoří s ukázkovými položkami:
+
+```toml
+[[item]]
+key = "a"
+label = "Zabalit vybrané do archivu"
+command = "tar czvf %{Jméno archivu:archiv.tar.gz} %s"
+
+[[item]]
+key = "x"
+label = "Rozbalit archiv ZIP"
+masks = "*.zip"                       # jen když soubor pod kurzorem sedí
+command = "unzip %f"
+
+[[item]]
+key = "g"
+label = "Git"                         # podmenu
+[[item.items]]
+key = "s"
+label = "Stav"
+command = ["git status", "git stash list"]   # řádky se spustí po sobě
+```
+
 ## Plán vývoje
 
 - [x] **Fáze 1:** kostra, dva panely, rychlé hledání, základní operace (v0.1.0)
@@ -218,8 +264,9 @@ edit = "code %f"                      # nebo výchozí chování
       („všem dalším“), zachování vlastníka, časů a xattr, řídké soubory,
       rychlá kopie (reflink), pauza, běh na pozadí, odkazy, atributy (v0.4.0)
 - [x] **Fáze 5:** interní prohlížeč (text, hex, kódování, hledání, velké
-      a rostoucí soubory), rychlý náhled, info panel, strom
-- [ ] **Fáze 6:** hledání souborů `Alt+F7`, porovnání adresářů, uživatelské menu
+      a rostoucí soubory), rychlý náhled, info panel, strom (v0.5.0)
+- [x] **Fáze 6:** hledání souborů `Alt+F7` s dočasným panelem, porovnání
+      adresářů, uživatelské menu `F2` (v0.6.0)
 - [ ] **Fáze 7:** SFTP a archivy jako adresáře
 - [ ] **Fáze 8:** nastavení v `F9`, další palety, čeština i angličtina
 - [ ] **Fáze 9:** grafický frontend s GPU (okno na Linuxu, Windows a macOS)
@@ -254,6 +301,7 @@ cargo fmt --all
 | `nearmc-vfs` | souborové systémy, operace se soubory, sledování změn |
 | `nearmc-ui` | vykreslování do bufferu, témata, dialogy |
 | `nearmc-viewer` | prohlížeč: čtení po blocích, kódování, hledání, hex |
+| `nearmc-find` | hledání souborů: souběžný průchod, `.gitignore`, obsah, regex |
 | `nearmc-app` | logika aplikace, nezávislá na frontendu |
 | `nearmc-shell` | trvalý shell v pseudoterminálu, prompt hook pro bash a zsh |
 | `nearmc-tui` | terminálový frontend (crossterm) |

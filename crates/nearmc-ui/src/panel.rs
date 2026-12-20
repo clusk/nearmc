@@ -298,7 +298,7 @@ fn title(buf: &mut Buffer, area: Rect, panel: &Panel, active: bool, theme: &Them
         let x = area.right().saturating_sub(filter_w + 1);
         draw::text(buf, x, area.y, &text, filter_w, Theme::bold(c.selected, c.panel_bg));
     }
-    let path = display_path(&panel.path, home);
+    let path = panel.temporary.clone().unwrap_or_else(|| display_path(&panel.path, home));
     let room = usize::from(area.width.saturating_sub(8 + 2 * filter_w));
     let text = format!(" {} ", draw::fit_left(&path, room, '…'));
     let width = u16::try_from(draw::width(&text)).unwrap_or(0);

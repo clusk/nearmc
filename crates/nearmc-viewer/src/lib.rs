@@ -12,5 +12,5 @@ mod tables;
 pub mod view;
 
 pub use encoding::Encoding;
-pub use search::{Outcome, Query};
+pub use search::{Needle, Outcome, Query};
 pub use view::{Mode, Viewer, parse_position};

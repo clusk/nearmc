@@ -1,0 +1,23 @@
+[package]
+name = "nearmc-find"
+description = "nearmc file search: names, contents in any encoding or by regex, size and date, .gitignore, in parallel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+nearmc-core.workspace = true
+nearmc-viewer.workspace = true
+
+chrono.workspace = true
+ignore.workspace = true
+memchr.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

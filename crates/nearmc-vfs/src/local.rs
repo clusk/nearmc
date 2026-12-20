@@ -37,6 +37,29 @@ impl Vfs for LocalFs {
     }
 }
 
+/// The entry for one path, named `name` (a temporary panel names its
+/// entries by their path below its directory). `None` when it is gone.
+#[must_use]
+pub fn stat(full: &Path, name: std::ffi::OsString) -> Option<Entry> {
+    let meta = fs::symlink_metadata(full).ok()?;
+    Some(entry_from(name, full, &meta, &mut Names::default()))
+}
+
+/// Entries for many paths below `root`, named by their relative paths;
+/// the ones that are gone are left out.
+#[must_use]
+pub fn stat_all<'a>(root: &Path, names: impl IntoIterator<Item = &'a std::ffi::OsStr>) -> Vec<Entry> {
+    let mut lookup = Names::default();
+    names
+        .into_iter()
+        .filter_map(|name| {
+            let full = root.join(name);
+            let meta = fs::symlink_metadata(&full).ok()?;
+            Some(entry_from(name.to_os_string(), &full, &meta, &mut lookup))
+        })
+        .collect()
+}
+
 /// Owner and group names looked up once per listing (Unix only).
 #[derive(Default)]
 #[cfg_attr(not(unix), allow(dead_code, reason = "no owners outside Unix"))]
@@ -170,6 +193,19 @@ mod tests {
             assert_eq!(find("link").kind, EntryKind::Symlink { to_dir: true, broken: false });
             assert_eq!(find("broken").kind, EntryKind::Symlink { to_dir: false, broken: true });
         }
+    }
+
+    #[test]
+    fn entries_of_single_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("sub")).unwrap();
+        fs::write(dir.path().join("sub/a.txt"), b"abc").unwrap();
+        let entry = stat(&dir.path().join("sub/a.txt"), "sub/a.txt".into()).unwrap();
+        assert_eq!((entry.display.as_str(), entry.size, entry.kind), ("sub/a.txt", 3, EntryKind::File));
+        assert!(stat(&dir.path().join("nope"), "nope".into()).is_none());
+        let names = [std::ffi::OsStr::new("sub/a.txt"), std::ffi::OsStr::new("gone.txt"), std::ffi::OsStr::new("sub")];
+        let all = stat_all(dir.path(), names);
+        assert_eq!(all.iter().map(|e| e.display.as_str()).collect::<Vec<_>>(), ["sub/a.txt", "sub"]);
     }
 
     #[test]

@@ -132,6 +132,44 @@ impl Pattern {
     }
 }
 
+/// A query compiled for one encoding, for searching in byte slices (the
+/// file search reads files itself).
+pub struct Needle(Pattern);
+
+impl Needle {
+    /// # Errors
+    /// When the query is empty, bad hex, or has a character the encoding
+    /// lacks.
+    pub fn new(query: &Query, encoding: Encoding) -> Result<Self, String> {
+        Pattern::new(query, encoding).map(Self)
+    }
+
+    /// The first match starting in `data[from..to]`, as (start, length).
+    /// It may run past `to`; whole words are judged within `data`. `base`
+    /// is the file position of `data[0]` (UTF-16 matches are aligned).
+    #[must_use]
+    pub fn find(&self, data: &[u8], from: usize, to: usize, base: u64) -> Option<(usize, usize)> {
+        self.0.find(data, from, to.min(data.len()), base, false)
+    }
+
+    /// The most bytes a match can take.
+    #[must_use]
+    pub const fn longest(&self) -> usize {
+        self.0.longest
+    }
+
+    #[must_use]
+    pub const fn encoding(&self) -> Encoding {
+        self.0.encoding
+    }
+
+    /// Matches exactly the same bytes as `other` (searching both is waste).
+    #[must_use]
+    pub fn same_as(&self, other: &Self) -> bool {
+        self.0.units == other.0.units && self.0.align == other.0.align && self.0.whole_words == other.0.whole_words
+    }
+}
+
 /// The one character a case mapping gives, if it gives one.
 fn single(mut chars: impl Iterator<Item = char>) -> Option<char> {
     let c = chars.next()?;
@@ -267,6 +305,18 @@ mod tests {
         let exact = Query { case_sensitive: true, ..text("\u{6200}") };
         assert_eq!(run(&data, &exact, Encoding::Utf16Le, 0), Outcome::NotFound);
         assert_eq!(run(&data, &text("B"), Encoding::Utf16Le, 1), Outcome::Found(2, 4));
+    }
+
+    #[test]
+    fn needles_find_in_slices() {
+        let needle = Needle::new(&text("kot"), Encoding::Utf8).unwrap();
+        assert_eq!(needle.find(b"kotel KOT", 1, 9, 0), Some((6, 3)));
+        assert_eq!(needle.find(b"kotel KOT", 1, 5, 0), None);
+        let cp = Needle::new(&text("kot"), Encoding::Single(&tables::WINDOWS_1250)).unwrap();
+        assert!(needle.same_as(&cp), "plain ASCII is the same in both");
+        let accented = Needle::new(&text("žluť"), Encoding::Utf8).unwrap();
+        assert!(!accented.same_as(&Needle::new(&text("žluť"), Encoding::Single(&tables::WINDOWS_1250)).unwrap()));
+        assert_eq!(accented.longest(), 6);
     }
 
     #[test]

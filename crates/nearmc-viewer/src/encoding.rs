@@ -142,6 +142,22 @@ impl Encoding {
         }
     }
 
+    /// Decodes `bytes` into text; broken sequences become U+FFFD.
+    #[must_use]
+    pub fn decode_all(self, bytes: &[u8]) -> String {
+        if self == Self::Utf8 {
+            return String::from_utf8_lossy(bytes).into_owned();
+        }
+        let mut out = String::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            let (c, n) = self.decode(&bytes[i..]);
+            out.push(c);
+            i += n.max(1);
+        }
+        out
+    }
+
     /// Whether `bytes` start with a line feed.
     #[must_use]
     pub fn is_newline(self, bytes: &[u8]) -> bool {

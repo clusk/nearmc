@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::transfer::list;
-use super::{Cancelled, Control, Ctx, Report, Stop, TreeSize, Ui, step};
+use super::{Cancelled, Control, Ctx, Report, Stop, TreeSize, Ui, describe, step};
 
 /// Counts `path` and everything under it, without following symbolic links
 /// (a link counts as a file of its own size 0).
@@ -72,6 +72,75 @@ pub fn sizes(paths: &[PathBuf], control: &Control, ui: &mut dyn Ui) -> Report {
     let mut report = ctx.into_report(done);
     report.sizes = sizes;
     report
+}
+
+/// Compares the contents of file pairs byte by byte; the first file of
+/// each pair that differs (or could not be read) ends up in
+/// [`Report::different`].
+pub fn compare(pairs: &[(PathBuf, PathBuf)], control: &Control, ui: &mut dyn Ui) -> Report {
+    const CHUNK: usize = 1 << 20;
+    let mut ctx = Ctx::new(control, ui);
+    ctx.progress.total_items = pairs.len() as u64;
+    ctx.progress.total_bytes = pairs.iter().filter_map(|(a, _)| fs::metadata(a).ok()).map(|m| m.len()).sum();
+    let mut different = Vec::new();
+    let (mut a_buf, mut b_buf) = (vec![0; CHUNK], vec![0; CHUNK]);
+    let mut done = 0;
+    for (a, b) in pairs {
+        if !ctx.proceed() {
+            break;
+        }
+        let size = fs::metadata(a).map_or(0, |m| m.len());
+        ctx.begin(a, Some(b), size);
+        let same = (|| -> io::Result<Option<bool>> {
+            let (mut fa, mut fb) = (fs::File::open(a)?, fs::File::open(b)?);
+            if fa.metadata()?.len() != fb.metadata()?.len() {
+                return Ok(Some(false));
+            }
+            loop {
+                if !ctx.proceed() {
+                    return Ok(None);
+                }
+                let n = read_full(&mut fa, &mut a_buf)?;
+                let m = read_full(&mut fb, &mut b_buf)?;
+                if n != m || a_buf[..n] != b_buf[..m] {
+                    return Ok(Some(false));
+                }
+                if n == 0 {
+                    return Ok(Some(true));
+                }
+                ctx.add_bytes(n as u64);
+            }
+        })();
+        match same {
+            Ok(Some(true)) => {}
+            Ok(Some(false)) => different.push(a.clone()),
+            Ok(None) => break,
+            Err(err) => {
+                ctx.fail(a, describe(&err));
+                different.push(a.clone());
+            }
+        }
+        ctx.finish();
+        done += 1;
+    }
+    let mut report = ctx.into_report(done);
+    report.different = different;
+    report
+}
+
+/// Reads until `buf` is full or the file ends.
+fn read_full(file: &mut fs::File, buf: &mut [u8]) -> io::Result<usize> {
+    use std::io::Read;
+    let mut got = 0;
+    while got < buf.len() {
+        match file.read(&mut buf[got..]) {
+            Ok(0) => break,
+            Ok(n) => got += n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(got)
 }
 
 /// Creates a directory, including missing parents (`a/b/c`).

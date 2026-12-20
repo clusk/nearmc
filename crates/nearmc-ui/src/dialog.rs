@@ -196,12 +196,14 @@ pub struct Menu {
     /// A letter was typed already: the next one continues from the cursor.
     jumped: bool,
     filter: Option<Filter>,
+    /// How deep a submenu is: each level sits lower right of its parent.
+    pub depth: u16,
 }
 
 impl Menu {
     #[must_use]
     pub fn new(title: &str, items: Vec<MenuItem>) -> Self {
-        Self { title: title.to_string(), items, selected: 0, top: 0, page: 10, jumped: false, filter: None }
+        Self { title: title.to_string(), items, selected: 0, top: 0, page: 10, jumped: false, filter: None, depth: 0 }
     }
 
     /// Typing searches (fuzzy) instead of jumping by first letter.
@@ -348,6 +350,14 @@ impl Menu {
             self.top = self.selected + 1 - rows;
         }
         let height = u16::try_from(rows).unwrap_or(1) + 4;
+        // A submenu: centered in what is right of and below its parent's middle.
+        let (dx, dy) = (self.depth.saturating_mul(12), self.depth.saturating_mul(4));
+        let screen = Rect::new(
+            screen.x + dx.min(screen.width / 2),
+            screen.y + dy.min(screen.height / 2),
+            screen.width.saturating_sub(dx.min(screen.width / 2)),
+            screen.height.saturating_sub(dy.min(screen.height / 2)),
+        );
         let mut inner = dialog_box(buf, screen, width, height, &title, theme, false);
         // Menus use the full width inside the frame for the highlight bar.
         inner.x -= 1;
@@ -449,6 +459,159 @@ impl ProgressView {
             let used = draw::text(buf, x, y, "[ ", *bw, style);
             let used = used + draw::label(buf, x + used, y, label, bw.saturating_sub(used), style, hot);
             draw::text(buf, x + used, y, " ]", bw.saturating_sub(used), style);
+            x += bw + 1;
+        }
+    }
+}
+
+/// A long list with status lines and buttons below (search results). The
+/// list or one of the buttons has the focus; Tab moves it.
+#[derive(Clone, Debug)]
+pub struct ListDialog {
+    pub title: String,
+    /// The label (a path) and, dimmed after it, the hint (a found line).
+    pub items: Vec<MenuItem>,
+    pub selected: usize,
+    top: usize,
+    page: usize,
+    /// Lines between the list and the buttons.
+    pub status: Vec<String>,
+    /// Shown instead of an empty list.
+    pub empty: String,
+    /// Labels with `&` hot keys; the first is what Enter in the list does.
+    pub buttons: Vec<String>,
+    /// The focused button; `None` while the list has the focus.
+    pub focus: Option<usize>,
+}
+
+impl ListDialog {
+    #[must_use]
+    pub fn new(title: &str, buttons: &[&str]) -> Self {
+        Self {
+            title: title.to_string(),
+            items: Vec::new(),
+            selected: 0,
+            top: 0,
+            page: 10,
+            status: Vec::new(),
+            empty: String::new(),
+            buttons: buttons.iter().map(|b| (*b).to_string()).collect(),
+            focus: None,
+        }
+    }
+
+    pub fn move_by(&mut self, delta: isize) {
+        self.selected = self.selected.saturating_add_signed(delta).min(self.items.len().saturating_sub(1));
+    }
+
+    pub fn page_down(&mut self) {
+        self.move_by(isize::try_from(self.page.saturating_sub(1).max(1)).unwrap_or(1));
+    }
+
+    pub fn page_up(&mut self) {
+        self.move_by(-isize::try_from(self.page.saturating_sub(1).max(1)).unwrap_or(1));
+    }
+
+    pub fn home(&mut self) {
+        self.selected = 0;
+    }
+
+    pub fn end(&mut self) {
+        self.selected = self.items.len().saturating_sub(1);
+    }
+
+    /// Tab (Shift+Tab): list → buttons → list.
+    pub fn cycle(&mut self, forward: bool) {
+        let n = self.buttons.len();
+        self.focus = match (self.focus, forward) {
+            (None, true) if n > 0 => Some(0),
+            (None, false) if n > 0 => Some(n - 1),
+            (Some(i), true) if i + 1 < n => Some(i + 1),
+            (Some(i), false) if i > 0 => Some(i - 1),
+            _ => None,
+        };
+    }
+
+    /// ←/→ among the buttons (when one has the focus).
+    pub fn sideways(&mut self, forward: bool) {
+        if let Some(i) = self.focus {
+            let n = self.buttons.len().max(1);
+            self.focus = Some(if forward { (i + 1) % n } else { (i + n - 1) % n });
+        }
+    }
+
+    /// The button with hot key `c`.
+    #[must_use]
+    pub fn hotkey(&self, c: char) -> Option<usize> {
+        let c = c.to_lowercase().next()?;
+        self.buttons.iter().position(|b| draw::hotkey(b) == Some(c))
+    }
+
+    pub fn render(&mut self, buf: &mut Buffer, screen: Rect, theme: &Theme) {
+        let c = &theme.colors;
+        let width = screen.width.saturating_sub(4).min(130);
+        let height = screen.height.saturating_sub(2);
+        let inner = dialog_box(buf, screen, width, height, &self.title, theme, false);
+        let normal = Theme::style(c.dialog_fg, c.dialog_bg);
+        let dim = Theme::style(c.header, c.dialog_bg);
+        let w = usize::from(inner.width);
+        let reserved = u16::try_from(self.status.len()).unwrap_or(0) + 2;
+        let rows = usize::from(inner.height.saturating_sub(reserved)).max(1);
+        self.page = rows;
+        self.selected = self.selected.min(self.items.len().saturating_sub(1));
+        if self.selected < self.top {
+            self.top = self.selected;
+        } else if self.selected >= self.top + rows {
+            self.top = self.selected + 1 - rows;
+        }
+        self.top = self.top.min(self.items.len().saturating_sub(rows));
+        if self.items.is_empty() {
+            draw::text(buf, inner.x, inner.y, &draw::center(&self.empty, w), inner.width, dim);
+        }
+        let label_w = self.items.iter().map(|i| draw::width(&i.label)).max().unwrap_or(0).min(w * 11 / 20).max(1);
+        for row in 0..rows {
+            let index = self.top + row;
+            let Some(item) = self.items.get(index) else { break };
+            let y = inner.y + u16::try_from(row).unwrap_or(0);
+            let chosen = index == self.selected;
+            let (text_style, hint_style) = match (chosen, self.focus.is_none()) {
+                (true, true) => (Theme::bold(c.focus_fg, c.focus_bg), Theme::style(c.focus_fg, c.focus_bg)),
+                (true, false) => (Theme::bold(c.dialog_title, c.dialog_bg), dim),
+                (false, _) => (normal, dim),
+            };
+            let label = draw::pad(&draw::fit_left(&item.label, label_w, '…'), label_w, '…');
+            let used = draw::text(buf, inner.x, y, &format!(" {label}"), inner.width, text_style);
+            let hint_w = w.saturating_sub(usize::from(used) + 1);
+            let hint = draw::pad(&format!("  {}", item.hint), hint_w, '…');
+            let used = used + draw::text(buf, inner.x + used, y, &hint, inner.width - used, hint_style);
+            draw::text(buf, inner.x + used, y, " ", inner.width - used, hint_style);
+        }
+        // A divider joined to the frame, the status, the buttons.
+        let y = inner.y + u16::try_from(rows).unwrap_or(0);
+        let border = Theme::style(c.dialog_border, c.dialog_bg);
+        let (left, right) = theme.lines.dialog_split;
+        let x0 = inner.x.saturating_sub(2);
+        draw::put(buf, x0, y, left, border);
+        draw::text(buf, x0 + 1, y, &"─".repeat(w + 2), inner.width + 2, border);
+        draw::put(buf, inner.x + inner.width + 1, y, right, border);
+        for (i, line) in self.status.iter().enumerate() {
+            let y = y + 1 + u16::try_from(i).unwrap_or(0);
+            draw::text(buf, inner.x, y, &draw::fit_left(line, w, '…'), inner.width, normal);
+        }
+        let labels: Vec<String> = self.buttons.iter().map(|b| draw::strip_hotkey(b)).collect();
+        let widths: Vec<u16> = labels.iter().map(|l| u16::try_from(draw::width(l) + 4).unwrap_or(0)).collect();
+        let total: u16 = widths.iter().sum::<u16>() + u16::try_from(widths.len().saturating_sub(1)).unwrap_or(0);
+        let mut x = inner.x + inner.width.saturating_sub(total) / 2;
+        let y = inner.y + inner.height.saturating_sub(1);
+        let hot = Theme::bold(c.dialog_title, c.dialog_bg);
+        for (i, (label, bw)) in self.buttons.iter().zip(&widths).enumerate() {
+            let focused = self.focus == Some(i);
+            let style = if focused { Theme::bold(c.focus_fg, c.focus_bg) } else { normal };
+            let hot = if focused { style } else { hot };
+            let (open, close) = if i == 0 && self.focus.is_none() { ("{ ", " }") } else { ("[ ", " ]") };
+            let used = draw::text(buf, x, y, open, *bw, style);
+            let used = used + draw::label(buf, x + used, y, label, bw.saturating_sub(used), style, hot);
+            draw::text(buf, x + used, y, close, bw.saturating_sub(used), style);
             x += bw + 1;
         }
     }
@@ -561,6 +724,32 @@ mod tests {
         assert_eq!(menu.selected, 0, "wraps around");
         menu.jump('x');
         assert_eq!(menu.selected, 0, "no match keeps the cursor");
+    }
+
+    #[test]
+    fn list_dialog_focus_and_render() {
+        let mut list = ListDialog::new("Hledat", &["Pře&jít", "&Zobrazit", "&Panel"]);
+        list.items = (0..50).map(|i| MenuItem::new(format!("src/soubor{i}.rs"), format!("{i}: fn x()"))).collect();
+        list.status = vec!["Hotovo".to_string()];
+        list.page_down();
+        assert!(list.selected > 0);
+        list.end();
+        assert_eq!(list.selected, 49);
+        list.cycle(true);
+        assert_eq!(list.focus, Some(0));
+        list.sideways(false);
+        assert_eq!(list.focus, Some(2));
+        list.cycle(true);
+        assert_eq!(list.focus, None, "past the last button back to the list");
+        assert_eq!(list.hotkey('Z'), Some(1));
+        let area = Rect::new(0, 0, 80, 20);
+        let mut buf = Buffer::empty(area);
+        list.render(&mut buf, area, &Theme::new(crate::LineStyle::Modern, crate::PaletteKind::Dark));
+        let text: String = (0..area.height)
+            .map(|y| (0..area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>() + "\n")
+            .collect();
+        assert!(text.contains("src/soubor49.rs") && text.contains("49: fn x()"), "{text}");
+        assert!(text.contains("Hotovo") && text.contains("{ Přejít }"), "{text}");
     }
 
     #[test]

@@ -26,7 +26,7 @@ impl App {
     }
 
     /// The viewer under the dialogs (the topmost one).
-    fn viewer_mut(&mut self) -> Option<&mut Viewer> {
+    pub(super) fn viewer_mut(&mut self) -> Option<&mut Viewer> {
         self.layers.iter_mut().rev().find_map(|layer| match layer {
             Layer::Viewer(viewer) => Some(viewer.as_mut()),
             _ => None,

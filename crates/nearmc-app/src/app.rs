@@ -25,7 +25,10 @@ use crate::config::{Association, Config, PanelConfig};
 use crate::help;
 use crate::keys::{Key, KeyCode, Mouse, MouseKind};
 
+mod compare;
+mod find;
 mod sides;
+mod usermenu;
 mod viewer;
 
 use sides::{Side, SideKind};
@@ -80,7 +83,7 @@ const REFRESH_QUIET: Duration = Duration::from_millis(200);
 const REFRESH_MAX_DELAY: Duration = Duration::from_millis(1000);
 
 const KEY_LABELS: [&str; 10] =
-    ["Pomoc", "", "Zobraz", "Uprav", "Kopír.", "Přesun", "NovSl", "Smazat", "Nastav", "Konec"];
+    ["Pomoc", "Menu", "Zobraz", "Uprav", "Kopír.", "Přesun", "NovSl", "Smazat", "Nastav", "Konec"];
 
 /// A progress window appears only for operations that take longer.
 const PROGRESS_DELAY: Duration = Duration::from_millis(300);
@@ -103,6 +106,11 @@ enum InputPurpose {
     NewFile,
     /// Alt+F8/F5 in the viewer.
     ViewerGoto,
+    /// An answer for a question of a user menu command; the earlier ones.
+    UserMenu {
+        template: String,
+        answers: Vec<String>,
+    },
     /// The name for "rename" in a conflict.
     ConflictRename {
         id: u64,
@@ -131,6 +139,10 @@ enum ConfirmPurpose {
 enum FormPurpose {
     /// F7 in the viewer.
     ViewerSearch,
+    /// Alt+F7.
+    Find,
+    /// F9 → compare directories.
+    Compare,
     /// F5, F6, Shift+F5, Shift+F6.
     Transfer {
         sources: Vec<PathBuf>,
@@ -188,6 +200,7 @@ enum JobKind {
     Link,
     Chmod,
     Sizes,
+    Compare,
 }
 
 /// A running operation.
@@ -270,13 +283,15 @@ impl Job {
             JobKind::Link => "Vytvářím odkaz",
             JobKind::Chmod => "Měním práva",
             JobKind::Sizes => "Počítám velikost",
+            JobKind::Compare => "Porovnávám obsah",
         };
         let mut lines = vec![verb.to_string(), p.current.to_string_lossy().into_owned()];
         if let Some(target) = &p.target {
             lines.push("do".to_string());
             lines.push(target.to_string_lossy().into_owned());
         }
-        let with_file = matches!(self.kind, JobKind::Copy | JobKind::Move | JobKind::Delete(DeleteMode::Wipe));
+        let with_file =
+            matches!(self.kind, JobKind::Copy | JobKind::Move | JobKind::Delete(DeleteMode::Wipe) | JobKind::Compare);
         #[allow(clippy::cast_precision_loss, reason = "a progress fraction")]
         let file = with_file.then(|| if p.file_total > 0 { p.file_done as f64 / p.file_total as f64 } else { 0.0 });
         let summary = if self.kind == JobKind::Sizes {
@@ -371,6 +386,9 @@ struct TransferDefaults {
 
 #[derive(Clone, Copy)]
 enum OptionItem {
+    Find,
+    Compare,
+    UserMenu,
     Style,
     Palette,
     View,
@@ -401,6 +419,11 @@ enum MenuPurpose {
     Sorts,
     /// F8 in the viewer.
     Encodings,
+    /// F2: the items shown (a submenu, or those fitting the file).
+    User {
+        title: String,
+        items: Vec<usermenu::UserItem>,
+    },
 }
 
 enum Layer {
@@ -416,6 +439,8 @@ enum Layer {
     Text(TextView),
     /// The internal viewer, over the whole screen.
     Viewer(Box<Viewer>),
+    /// Alt+F7: the results of a file search.
+    Find(Box<find::FindView>),
 }
 
 enum Bg {
@@ -426,6 +451,8 @@ enum Bg {
         focus: Option<OsString>,
         /// An automatic refresh (after a change on disk), not a user request.
         auto: bool,
+        /// Fresh entries of a temporary panel, not a directory listing.
+        temporary: bool,
         result: std::io::Result<Vec<Entry>>,
     },
     /// Something changed in or of this directory.
@@ -497,8 +524,15 @@ pub struct App {
     /// What each side shows: files, or a quick view, info or tree about
     /// the files on the other side.
     sides: [Side; 2],
-    /// Texts searched for in the viewer (oldest first).
+    /// Texts searched for in the viewer and by Alt+F7 (oldest first).
     search_history: Vec<String>,
+    /// Masks and places of Alt+F7 (oldest first).
+    mask_history: Vec<String>,
+    root_history: Vec<String>,
+    find_defaults: find::FindDefaults,
+    compare_defaults: compare::CompareDefaults,
+    /// File pairs (left, right) whose contents a job compares.
+    compare_pairs: Vec<(OsString, OsString)>,
 }
 
 impl App {
@@ -562,6 +596,11 @@ impl App {
             changed: [None, None],
             sides: [Side::Files, Side::Files],
             search_history: Vec::new(),
+            mask_history: Vec::new(),
+            root_history: Vec::new(),
+            find_defaults: find::FindDefaults::default(),
+            compare_defaults: compare::CompareDefaults::default(),
+            compare_pairs: Vec::new(),
         };
         app.load(0, options.left, None);
         app.load(1, options.right, None);
@@ -629,19 +668,38 @@ impl App {
         let waker = self.waker.clone();
         thread::spawn(move || {
             let result = vfs.read_dir(&path);
-            let _ = tx.send(Bg::Listing { side, seq, path, focus, auto, result });
+            let _ = tx.send(Bg::Listing { side, seq, path, focus, auto, temporary: false, result });
             Self::wake(waker.as_ref());
         });
     }
 
     fn reload(&mut self, side: usize) {
-        let path = self.panels[side].path.clone();
-        self.load(side, path, None);
+        self.refresh(side, None, false);
     }
 
     fn reload_focus(&mut self, side: usize, focus: Option<OsString>) {
-        let path = self.panels[side].path.clone();
-        self.load(side, path, focus);
+        self.refresh(side, focus, false);
+    }
+
+    /// Reads the panel's directory again; a temporary panel looks at its
+    /// entries again instead.
+    fn refresh(&mut self, side: usize, focus: Option<OsString>, auto: bool) {
+        let panel = &self.panels[side];
+        let path = panel.path.clone();
+        if panel.temporary.is_none() {
+            self.load_with(side, path, focus, auto);
+            return;
+        }
+        self.seq[side] += 1;
+        let seq = self.seq[side];
+        let names: Vec<OsString> = panel.listed_names().cloned().collect();
+        let tx = self.tx.clone();
+        let waker = self.waker.clone();
+        thread::spawn(move || {
+            let entries = nearmc_vfs::local::stat_all(&path, names.iter().map(OsString::as_os_str));
+            let _ = tx.send(Bg::Listing { side, seq, path, focus, auto, temporary: true, result: Ok(entries) });
+            Self::wake(waker.as_ref());
+        });
     }
 
     /// Processes results of background work and due refreshes. Returns
@@ -663,11 +721,11 @@ impl App {
                 && (now - last >= REFRESH_QUIET || now - first >= REFRESH_MAX_DELAY)
             {
                 self.changed[side] = None;
-                let path = self.panels[side].path.clone();
-                self.load_with(side, path, None, true);
+                self.refresh(side, None, true);
             }
         }
         changed |= self.poll_viewers();
+        changed |= self.poll_find();
         changed | self.show_due_jobs()
     }
 
@@ -676,7 +734,7 @@ impl App {
     pub fn next_refresh(&self) -> Option<Instant> {
         let refresh =
             self.changed.iter().flatten().map(|&(first, last)| (last + REFRESH_QUIET).min(first + REFRESH_MAX_DELAY));
-        refresh.chain(self.jobs.iter().filter_map(|j| j.show_at)).chain(self.viewer_due()).min()
+        refresh.chain(self.jobs.iter().filter_map(|j| j.show_at)).chain(self.viewer_due()).chain(self.find_due()).min()
     }
 
     /// A change on disk: refresh the panels showing that directory soon.
@@ -693,11 +751,17 @@ impl App {
 
     fn on_background(&mut self, event: Bg) {
         match event {
-            Bg::Listing { side, seq, path, focus, auto, result } => {
+            Bg::Listing { side, seq, path, focus, auto, temporary, result } => {
                 if seq != self.seq[side] {
                     return;
                 }
                 let panel = &mut self.panels[side];
+                if temporary {
+                    if panel.temporary.is_some() && panel.path == path {
+                        panel.refresh_temporary(result.unwrap_or_default(), focus.as_deref());
+                    }
+                    return;
+                }
                 match result {
                     Ok(entries) => {
                         if panel.path != path {
@@ -756,13 +820,22 @@ impl App {
             }
             _ => true,
         });
+        if job.kind == JobKind::Compare {
+            self.finish_compare(report);
+            return;
+        }
         if job.kind == JobKind::Sizes {
             for panel in &mut self.panels {
+                // Names below the panel's directory (deeper in a temporary panel).
+                let temporary = panel.temporary.is_some();
                 let sizes: Vec<(OsString, u64)> = report
                     .sizes
                     .iter()
-                    .filter(|(path, _)| path.parent() == Some(panel.path.as_path()))
-                    .filter_map(|(path, size)| Some((path.file_name()?.to_os_string(), size.bytes)))
+                    .filter_map(|(path, size)| {
+                        let name = path.strip_prefix(&panel.path).ok()?;
+                        (temporary || name.components().count() == 1)
+                            .then(|| (name.as_os_str().to_os_string(), size.bytes))
+                    })
                     .collect();
                 if !sizes.is_empty() {
                     panel.set_dir_sizes(sizes);
@@ -1110,6 +1183,8 @@ impl App {
             KeyCode::F(6) if plain => self.transfer_form(ops::Mode::Move, shift),
             KeyCode::F(6) if alt && !shift => self.link_form(),
             KeyCode::F(7) if plain && !shift => self.mkdir_dialog(),
+            KeyCode::F(7) if alt => self.find_form(),
+            KeyCode::F(2) if plain && !shift => self.user_menu(),
             KeyCode::F(8) if plain => self.delete_dialog(if shift { DeleteMode::Permanent } else { DeleteMode::Trash }),
             KeyCode::Delete if plain && cmd_empty => {
                 self.delete_dialog(if shift { DeleteMode::Permanent } else { DeleteMode::Trash });
@@ -1248,6 +1323,7 @@ impl App {
             Layer::Menu(..) => return self.menu_key(key),
             Layer::Form(..) => return self.form_key(key),
             Layer::Viewer(_) => return self.viewer_key(key),
+            Layer::Find(_) => return self.find_key(key),
             Layer::Progress { id, focus } => {
                 let (id, focus) = (*id, *focus);
                 self.progress_key(key, id, focus);
@@ -1372,6 +1448,7 @@ impl App {
                     return self.on_menu(index, purpose);
                 }
             }
+            KeyCode::F(4) if matches!(purpose, MenuPurpose::User { .. }) => return self.edit_user_menu(),
             KeyCode::Backspace if menu.is_filterable() => menu.backspace(),
             KeyCode::Char(c) if !ctrl && menu.is_filterable() => menu.type_char(c),
             KeyCode::Insert if location.is_some() => {
@@ -1499,7 +1576,10 @@ impl App {
     fn go_parent(&mut self) {
         let a = self.active;
         let panel = &self.panels[a];
-        if let Some(parent) = panel.path.parent() {
+        if panel.temporary.is_some() {
+            // Out of the search results, back to their directory.
+            self.load(a, panel.path.clone(), None);
+        } else if let Some(parent) = panel.path.parent() {
             let focus = panel.path.file_name().map(std::ffi::OsStr::to_os_string);
             self.load(a, parent.to_path_buf(), focus);
         }
@@ -1900,6 +1980,8 @@ impl App {
     fn on_form(&mut self, form: &Form, purpose: FormPurpose, button: Option<usize>) -> Option<Request> {
         match purpose {
             FormPurpose::ViewerSearch if button == Some(0) => self.on_search_form(form),
+            FormPurpose::Find if button == Some(0) => self.on_find_form(form),
+            FormPurpose::Compare if button == Some(0) => self.on_compare_form(form),
             FormPurpose::Transfer { sources, mode, side, title } if button == Some(0) => {
                 self.start_transfer(form, sources, mode, side, title);
             }
@@ -1921,7 +2003,9 @@ impl App {
             FormPurpose::Transfer { .. }
             | FormPurpose::Link { .. }
             | FormPurpose::Attributes { .. }
-            | FormPurpose::ViewerSearch => {}
+            | FormPurpose::ViewerSearch
+            | FormPurpose::Find
+            | FormPurpose::Compare => {}
         }
         None
     }
@@ -2139,6 +2223,10 @@ impl App {
                 self.on_goto(text);
                 return None;
             }
+            InputPurpose::UserMenu { template, mut answers } => {
+                answers.push(text.to_string());
+                return self.ask_or_run(template, answers);
+            }
             InputPurpose::ConflictRename { id, conflict, reply } => {
                 let name = text.trim();
                 if name.is_empty() || name.contains('/') {
@@ -2177,7 +2265,10 @@ impl App {
             InputPurpose::Select(select) => {
                 self.panels[a].select_mask(text.trim(), select, false);
             }
-            InputPurpose::Filter(_) | InputPurpose::ConflictRename { .. } | InputPurpose::ViewerGoto => {}
+            InputPurpose::Filter(_)
+            | InputPurpose::ConflictRename { .. }
+            | InputPurpose::ViewerGoto
+            | InputPurpose::UserMenu { .. } => {}
         }
         None
     }
@@ -2300,11 +2391,74 @@ impl App {
         self.layers.push(Layer::Menu(menu, MenuPurpose::CommandHistory(commands)));
     }
 
+    /// An item of the F9 menu.
+    fn on_option(&mut self, item: Option<OptionItem>) -> Option<Request> {
+        let a = self.active;
+        match item {
+            Some(OptionItem::Style) => {
+                let items = LineStyle::ALL.iter().map(|s| MenuItem::new(s.label(), "")).collect();
+                let current = LineStyle::ALL.iter().position(|s| *s == self.theme.style).unwrap_or(0);
+                self.layers.push(Layer::Menu(Menu::new("Styl čar", items).with_selected(current), MenuPurpose::Styles));
+            }
+            Some(OptionItem::Palette) => {
+                let items = PaletteKind::ALL.iter().map(|p| MenuItem::new(p.label(), "")).collect();
+                let current = PaletteKind::ALL.iter().position(|p| *p == self.theme.palette).unwrap_or(0);
+                self.layers.push(Layer::Menu(Menu::new("Barvy", items).with_selected(current), MenuPurpose::Palettes));
+            }
+            Some(OptionItem::View) => {
+                let items = self
+                    .views
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| {
+                        let key = char::from_digit(u32::try_from((i + 1) % 10).unwrap_or(0), 10).unwrap_or('0');
+                        MenuItem::new(format!("{key}  {}", v.name), format!("{}  Ctrl+{key}", v.codes()))
+                            .with_hotkey(key)
+                    })
+                    .collect();
+                let current = self.panels[a].view;
+                self.layers
+                    .push(Layer::Menu(Menu::new("Režim zobrazení", items).with_selected(current), MenuPurpose::Views));
+            }
+            Some(OptionItem::Sort) => {
+                let items = SortKey::ALL
+                    .iter()
+                    .enumerate()
+                    .map(|(i, k)| MenuItem::new(k.label(), format!("Ctrl+F{}", i + 3)))
+                    .collect();
+                let current = SortKey::ALL.iter().position(|k| *k == self.panels[a].sort.key).unwrap_or(0);
+                self.layers.push(Layer::Menu(Menu::new("Řazení", items).with_selected(current), MenuPurpose::Sorts));
+            }
+            Some(OptionItem::Hidden) => {
+                let show = !self.panels[a].show_hidden;
+                for panel in &mut self.panels {
+                    panel.set_show_hidden(show);
+                }
+            }
+            Some(OptionItem::Filter) => self.filter_dialog(a),
+            Some(OptionItem::Icons) => {
+                let items = IconSet::ALL.iter().map(|i| MenuItem::new(i.label(), i.hint())).collect();
+                let current = IconSet::ALL.iter().position(|i| *i == self.theme.icons).unwrap_or(0);
+                self.layers.push(Layer::Menu(Menu::new("Ikony", items).with_selected(current), MenuPurpose::Icons));
+            }
+            Some(OptionItem::Find) => self.find_form(),
+            Some(OptionItem::Compare) => self.compare_form(),
+            Some(OptionItem::UserMenu) => self.user_menu(),
+            Some(OptionItem::Help) => self.show_help(),
+            Some(OptionItem::Quit) => return Some(Request::Quit),
+            None => {}
+        }
+        None
+    }
+
     fn options_menu(&mut self) {
         let panel = &self.panels[self.active];
         let brief = |label: &str| label.split(" (").next().unwrap_or(label).to_string();
         let sort = format!("{}{}", panel.sort.key.label(), if panel.sort.reverse { " ↓" } else { "" });
         let entries = [
+            (OptionItem::Find, "Hledat soubory", "Alt+F7".to_string()),
+            (OptionItem::Compare, "Porovnat adresáře", String::new()),
+            (OptionItem::UserMenu, "Uživatelské menu", "F2".to_string()),
             (OptionItem::Style, "Styl čar", brief(self.theme.style.label())),
             (OptionItem::Palette, "Barvy", self.theme.palette.label().to_string()),
             (
@@ -2348,62 +2502,7 @@ impl App {
                     self.cmdline.set(command);
                 }
             }
-            MenuPurpose::Options(actions) => match actions.get(index) {
-                Some(OptionItem::Style) => {
-                    let items = LineStyle::ALL.iter().map(|s| MenuItem::new(s.label(), "")).collect();
-                    let current = LineStyle::ALL.iter().position(|s| *s == self.theme.style).unwrap_or(0);
-                    self.layers
-                        .push(Layer::Menu(Menu::new("Styl čar", items).with_selected(current), MenuPurpose::Styles));
-                }
-                Some(OptionItem::Palette) => {
-                    let items = PaletteKind::ALL.iter().map(|p| MenuItem::new(p.label(), "")).collect();
-                    let current = PaletteKind::ALL.iter().position(|p| *p == self.theme.palette).unwrap_or(0);
-                    self.layers
-                        .push(Layer::Menu(Menu::new("Barvy", items).with_selected(current), MenuPurpose::Palettes));
-                }
-                Some(OptionItem::View) => {
-                    let items = self
-                        .views
-                        .iter()
-                        .enumerate()
-                        .map(|(i, v)| {
-                            let key = char::from_digit(u32::try_from((i + 1) % 10).unwrap_or(0), 10).unwrap_or('0');
-                            MenuItem::new(format!("{key}  {}", v.name), format!("{}  Ctrl+{key}", v.codes()))
-                                .with_hotkey(key)
-                        })
-                        .collect();
-                    let current = self.panels[a].view;
-                    self.layers.push(Layer::Menu(
-                        Menu::new("Režim zobrazení", items).with_selected(current),
-                        MenuPurpose::Views,
-                    ));
-                }
-                Some(OptionItem::Sort) => {
-                    let items = SortKey::ALL
-                        .iter()
-                        .enumerate()
-                        .map(|(i, k)| MenuItem::new(k.label(), format!("Ctrl+F{}", i + 3)))
-                        .collect();
-                    let current = SortKey::ALL.iter().position(|k| *k == self.panels[a].sort.key).unwrap_or(0);
-                    self.layers
-                        .push(Layer::Menu(Menu::new("Řazení", items).with_selected(current), MenuPurpose::Sorts));
-                }
-                Some(OptionItem::Hidden) => {
-                    let show = !self.panels[a].show_hidden;
-                    for panel in &mut self.panels {
-                        panel.set_show_hidden(show);
-                    }
-                }
-                Some(OptionItem::Filter) => self.filter_dialog(a),
-                Some(OptionItem::Icons) => {
-                    let items = IconSet::ALL.iter().map(|i| MenuItem::new(i.label(), i.hint())).collect();
-                    let current = IconSet::ALL.iter().position(|i| *i == self.theme.icons).unwrap_or(0);
-                    self.layers.push(Layer::Menu(Menu::new("Ikony", items).with_selected(current), MenuPurpose::Icons));
-                }
-                Some(OptionItem::Help) => self.show_help(),
-                Some(OptionItem::Quit) => return Some(Request::Quit),
-                None => {}
-            },
+            MenuPurpose::Options(actions) => return self.on_option(actions.get(index).copied()),
             MenuPurpose::Styles => {
                 if let Some(style) = LineStyle::ALL.get(index) {
                     self.theme.set_style(*style);
@@ -2421,6 +2520,7 @@ impl App {
             }
             MenuPurpose::Views => self.set_view(a, index),
             MenuPurpose::Encodings => self.on_encoding(index),
+            MenuPurpose::User { title, items } => return self.on_user_item(&title, items, index),
             MenuPurpose::Sorts => {
                 if let Some(key) = SortKey::ALL.get(index) {
                     self.panels[a].set_sort(*key);
@@ -2521,6 +2621,10 @@ impl App {
                     view.render(buf, area, &theme);
                     None
                 }
+                Layer::Find(view) => {
+                    view.render(buf, area, &theme);
+                    None
+                }
                 // Drawn first, by `render`.
                 Layer::Viewer(_) => None,
             };
@@ -2581,34 +2685,7 @@ enum Action {
 
 /// Fills in an association's macros (see [`Association`]).
 fn expand(template: &str, panel: &Panel, entry: &Entry) -> String {
-    let mut out = String::with_capacity(template.len() + 32);
-    let mut chars = template.chars();
-    while let Some(c) = chars.next() {
-        if c != '%' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('f') => out.push_str(&quote(&entry.display)),
-            Some('p') => out.push_str(&quote(&panel.path.join(&entry.name).to_string_lossy())),
-            Some('d') => out.push_str(&quote(&panel.path.to_string_lossy())),
-            Some('n') => {
-                let stem = Path::new(&entry.display).file_stem().map(|s| s.to_string_lossy().into_owned());
-                out.push_str(&quote(&stem.unwrap_or_else(|| entry.display.clone())));
-            }
-            Some('s') => {
-                let names: Vec<String> = panel.targets().iter().map(|e| quote(&e.display)).collect();
-                out.push_str(&names.join(" "));
-            }
-            // `%%`, and a lone `%` at the end.
-            Some('%') | None => out.push('%'),
-            Some(other) => {
-                out.push('%');
-                out.push(other);
-            }
-        }
-    }
-    out
+    usermenu::expand(template, usermenu::Macros { panel, entry: Some(entry) }, None, &[])
 }
 
 fn quote(text: &str) -> String {
@@ -2654,7 +2731,7 @@ mod tests {
         assert_eq!(quote("it's"), "'it'\\''s'");
     }
 
-    fn app_in(dir: &Path) -> App {
+    pub(super) fn app_in(dir: &Path) -> App {
         let mut app =
             App::new(Options { left: dir.to_path_buf(), right: dir.to_path_buf(), config_path: None, waker: None });
         settle(&mut app);
@@ -2662,7 +2739,7 @@ mod tests {
     }
 
     /// Waits for background listings and jobs.
-    fn settle(app: &mut App) {
+    pub(super) fn settle(app: &mut App) {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             app.poll();
@@ -2673,7 +2750,7 @@ mod tests {
         }
     }
 
-    fn screen(app: &mut App) -> String {
+    pub(super) fn screen(app: &mut App) -> String {
         let area = Rect::new(0, 0, 100, 30);
         let mut buf = Buffer::empty(area);
         app.render(area, &mut buf);
@@ -2687,11 +2764,11 @@ mod tests {
         text
     }
 
-    fn press(app: &mut App, code: KeyCode, mods: Mods) -> Outcome {
+    pub(super) fn press(app: &mut App, code: KeyCode, mods: Mods) -> Outcome {
         app.handle_key(Key::new(code, mods))
     }
 
-    fn type_text(app: &mut App, text: &str) {
+    pub(super) fn type_text(app: &mut App, text: &str) {
         for c in text.chars() {
             press(app, KeyCode::Char(c), Mods::NONE);
         }
@@ -2707,7 +2784,7 @@ mod tests {
     }
 
     /// Moves the cursor of the active panel to `name`.
-    fn focus(app: &mut App, name: &str) {
+    pub(super) fn focus(app: &mut App, name: &str) {
         press(app, KeyCode::Home, Mods::NONE);
         for _ in 0..20 {
             if app.panels[app.active].current().is_some_and(|e| e.display == name) {

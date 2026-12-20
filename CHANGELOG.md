@@ -5,6 +5,44 @@ verze se řídí [sémantickým verzováním](https://semver.org/lang/cs/).
 
 ## [Nevydáno]
 
+## [0.6.0] – 2026-12-20
+
+Fáze 6: hledání souborů, porovnání adresářů a uživatelské menu.
+
+### Přidáno
+- **`Alt+F7` hledání souborů** (nový crate `nearmc-find`): masky (i více
+  a s vyloučením za `|`), text s rozlišením velikosti písmen, celými slovy,
+  regulárním výrazem nebo jako bajty v hex, v kódování automaticky podle
+  souboru, ve všech kódováních, nebo v UTF-8, Windows-1250 či UTF-16 LE.
+  Velikost od–do (`10K`, `5M`, `1,5 GB`), datum změny od–do (`1.12.2026`,
+  `2026-12-01 14:30`, `dnes`, `včera`, `7d`, `12h`), podadresáře, skryté
+  soubory, následování odkazů, hledání i adresářů a **`.gitignore`**
+  (v git repozitářích). Dialog si pamatuje volby a historii polí.
+- Prochází se souběžně (crate `ignore`), obsah se čte po 1MiB blocích
+  s překryvem, takže se najde i text na hranici bloků. `/proc`, `/sys`
+  a `/dev` se přeskakují, pokud hledání nezačíná v nich.
+- **Okno výsledků** se plní za chodu: cesta a nalezený řádek s číslem,
+  průběžně prohledaný adresář, počet souborů, přečtené bajty a čas.
+  `Enter` přejde na soubor, `F3` otevře prohlížeč na nálezu ve správném
+  kódování (`Shift+F7` hledá dál), `F4` editor, `N` nové hledání, `S` stop.
+- **Dočasný panel** (`P` ve výsledcích): nalezené soubory jako panel
+  s relativními cestami. Funguje v něm kopírování, mazání, výběr, rychlý
+  náhled i velikosti adresářů, `Ctrl+R` a změny na disku obnoví údaje,
+  `..` vede zpět do adresáře.
+- **Porovnání adresářů** (`F9`): vybere soubory, které druhý panel nemá,
+  a podle volby novější, jinak velké nebo s jiným obsahem (ten se porovná
+  na pozadí s oknem průběhu). Volitelně i chybějící adresáře.
+- **Uživatelské menu `F2`** z `menu.toml` vedle configu: klávesy, podmenu,
+  masky souborů, víceřádkové příkazy, makra `%f %p %d %n %s` a `%F %P %D
+  %N %S` pro druhý panel, dotazy `%{Otázka:výchozí}`. `F4` v menu soubor
+  otevře (a poprvé ho vytvoří s ukázkovými položkami).
+- `F9` nabízí hledání, porovnání a uživatelské menu.
+
+### Změněno
+- Popisky ve formulářích mají horké klávesy, které přesunou kurzor do pole
+  za nimi; vstupní pole umí stát v řádku vedle jiných prvků.
+- Podmenu se kreslí kaskádovitě vpravo dole od nadřazeného menu.
+
 ## [0.5.0] – 2026-12-20
 
 Fáze 5: prohlížeč, rychlý náhled, info panel a strom.
@@ -167,7 +205,8 @@ První funkční prototyp v terminálu.
 - Menu umístění s disky (ve WSL `C:`, `D:`…), historie adresářů, myš.
 - Pět stylů čar a tři palety, nápověda `F1`, uložení nastavení.
 
-[Nevydáno]: https://github.com/clusk/nearmc/compare/v0.5.0...HEAD
+[Nevydáno]: https://github.com/clusk/nearmc/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/clusk/nearmc/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/clusk/nearmc/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/clusk/nearmc/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/clusk/nearmc/compare/v0.3.0...v0.4.0

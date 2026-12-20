@@ -660,6 +660,20 @@ impl Viewer {
         Ok(true)
     }
 
+    /// Highlights `start..end` and brings it onto the screen (a match the
+    /// file search found).
+    pub fn show_match(&mut self, start: u64, end: u64) {
+        let start = self.align(start.min(self.src.len()));
+        let end = end.clamp(start, self.src.len());
+        self.found = Some((start, end));
+        self.reveal(start, end);
+    }
+
+    /// What Shift+F7 searches for next.
+    pub fn set_last_query(&mut self, query: Query) {
+        self.last_query = Some(query);
+    }
+
     #[must_use]
     pub const fn last_query(&self) -> Option<&Query> {
         self.last_query.as_ref()

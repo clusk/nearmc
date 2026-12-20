@@ -47,6 +47,9 @@ pub struct Panel {
     pub page_rows: usize,
     /// Measured directory sizes (F3), kept while the panel stays here.
     dir_sizes: HashMap<OsString, u64>,
+    /// A temporary panel (search results) and its title: entries are paths
+    /// relative to `path`, from anywhere below it.
+    pub temporary: Option<String>,
 }
 
 impl Panel {
@@ -69,6 +72,7 @@ impl Panel {
             loading: false,
             page_rows: 20,
             dir_sizes: HashMap::new(),
+            temporary: None,
         }
     }
 
@@ -92,14 +96,22 @@ impl Panel {
     #[must_use]
     pub fn current_path(&self) -> Option<PathBuf> {
         let entry = self.current()?;
-        if entry.is_parent() { self.path.parent().map(Path::to_path_buf) } else { Some(self.path.join(&entry.name)) }
+        if !entry.is_parent() {
+            Some(self.path.join(&entry.name))
+        } else if self.temporary.is_some() {
+            // `..` of a temporary panel leads back to its directory.
+            Some(self.path.clone())
+        } else {
+            self.path.parent().map(Path::to_path_buf)
+        }
     }
 
     /// Installs a fresh listing of `path`. The cursor goes to `focus` if
     /// given, otherwise stays on the same name when the directory did not
     /// change, otherwise to the top.
     pub fn set_listing(&mut self, path: PathBuf, raw: Vec<Entry>, focus: Option<OsString>) {
-        let same_dir = path == self.path;
+        // Leaving a temporary panel is a move even into its own directory.
+        let same_dir = path == self.path && self.temporary.take().is_none();
         let focus = focus.or_else(|| if same_dir { self.current().map(|e| e.name.clone()) } else { None });
         if !same_dir {
             // Nothing of the old listing carries over to another directory.
@@ -115,6 +127,35 @@ impl Panel {
         let names: HashSet<&OsString> = self.raw.iter().map(|e| &e.name).collect();
         self.selection.retain(|n| names.contains(n));
         self.rebuild(focus.as_deref());
+    }
+
+    /// Makes this a temporary panel of `entries` (named by their paths
+    /// relative to `root`), titled `title`.
+    pub fn set_temporary(&mut self, root: PathBuf, entries: Vec<Entry>, title: String) {
+        self.selection.clear();
+        self.dir_sizes.clear();
+        self.entries.clear();
+        self.cursor = 0;
+        self.top = 0;
+        self.path = root;
+        self.raw = entries;
+        self.loading = false;
+        self.temporary = Some(title);
+        self.rebuild(None);
+    }
+
+    /// Fresh metadata of a temporary panel's entries (gone ones left out).
+    pub fn refresh_temporary(&mut self, entries: Vec<Entry>, focus: Option<&OsStr>) {
+        self.raw = entries;
+        self.loading = false;
+        let names: HashSet<&OsString> = self.raw.iter().map(|e| &e.name).collect();
+        self.selection.retain(|n| names.contains(n));
+        self.rebuild(focus);
+    }
+
+    /// Names of everything listed (also what the filter hides).
+    pub fn listed_names(&self) -> impl Iterator<Item = &OsString> {
+        self.raw.iter().map(|e| &e.name)
     }
 
     /// Re-filters and re-sorts `raw`, keeping the cursor on `focus` (or the
@@ -134,7 +175,7 @@ impl Panel {
                 e
             })
             .collect();
-        if self.path.parent().is_some() {
+        if self.path.parent().is_some() || self.temporary.is_some() {
             entries.push(Entry::parent());
         }
         sort::sort_entries(&mut entries, self.sort);
@@ -381,6 +422,33 @@ mod tests {
 
     fn names(panel: &Panel) -> Vec<&str> {
         panel.entries().iter().map(|e| e.display.as_str()).collect()
+    }
+
+    #[test]
+    fn temporary_panels() {
+        let mut panel = panel();
+        panel.selection.insert("build.rs".into());
+        let found = vec![Entry::new("src/main.rs", EntryKind::File), Entry::new("docs/a.md", EntryKind::File)];
+        panel.set_temporary(PathBuf::from("/tmp/x"), found, "Nalezeno".into());
+        assert_eq!(names(&panel), ["..", "docs/a.md", "src/main.rs"]);
+        assert!(panel.selection.is_empty());
+        panel.set_cursor(2);
+        assert_eq!(panel.current_path(), Some(PathBuf::from("/tmp/x/src/main.rs")));
+        panel.set_cursor(0);
+        assert_eq!(panel.current_path(), Some(PathBuf::from("/tmp/x")), "`..` leads back to the directory");
+        panel.toggle_current();
+        panel.set_cursor(1);
+        panel.toggle_current();
+        panel.refresh_temporary(vec![Entry::new("docs/a.md", EntryKind::File)], None);
+        assert_eq!(names(&panel), ["..", "docs/a.md"]);
+        assert_eq!(panel.listed_names().count(), 1);
+        assert_eq!(panel.selection.len(), 1);
+        // Back in the directory itself: a listing like any other.
+        let raw = vec![Entry::new("src", EntryKind::Dir)];
+        panel.set_listing(PathBuf::from("/tmp/x"), raw, None);
+        assert_eq!(panel.temporary, None);
+        assert!(panel.selection.is_empty());
+        assert_eq!(names(&panel), ["..", "src"]);
     }
 
     #[test]

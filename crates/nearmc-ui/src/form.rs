@@ -78,6 +78,8 @@ impl Widget {
         let text = draw::width(&draw::strip_hotkey(&self.label));
         let width = match self.kind {
             Kind::Label => text,
+            // A sized input takes its width, others at least 30.
+            Kind::Input { .. } if self.min_width > 0 => 0,
             Kind::Input { .. } => 30,
             Kind::Check { .. } | Kind::Radio { .. } if text == 0 => 3,
             Kind::Check { .. } | Kind::Radio { .. } | Kind::Button => text + 4,
@@ -114,6 +116,20 @@ impl RowBuilder {
     #[must_use]
     pub fn check(self, key: &'static str, label: &str, state: Check) -> Self {
         self.check_w(key, label, state, 0)
+    }
+
+    /// An input taking the rest of the row; Ctrl+↓ offers `history`.
+    #[must_use]
+    pub fn input(self, key: &'static str, text: &str, history: Vec<String>) -> Self {
+        self.input_w(key, text, history, 0)
+    }
+
+    /// An input `width` cells wide (0: the rest of the row).
+    #[must_use]
+    pub fn input_w(mut self, key: &'static str, text: &str, history: Vec<String>, width: usize) -> Self {
+        let kind = Kind::Input { field: TextField::prefilled(text), history };
+        self.widgets.push(Widget { key, label: String::new(), kind, min_width: width });
+        self
     }
 
     /// A check box padded to `width` cells. A `Mixed` start allows `Mixed`.
@@ -202,6 +218,16 @@ impl Form {
             })
             .collect();
         self.push(widgets, false)
+    }
+
+    /// Radio buttons of `group`, one per row.
+    #[must_use]
+    pub fn radio_column(mut self, group: u8, labels: &[&str], selected: usize) -> Self {
+        for (i, label) in labels.iter().enumerate() {
+            let kind = Kind::Radio { group, on: i == selected };
+            self = self.push(vec![Widget { key: "", label: (*label).to_string(), kind, min_width: 0 }], false);
+        }
+        self
     }
 
     #[must_use]
@@ -402,9 +428,17 @@ impl Form {
 
     /// A hot key: focuses its widget and acts on it. Returns a pressed
     /// button. False-y (`None` with nothing found) when no widget has it.
+    /// A label's hot key focuses the widget after it (an input).
     pub fn hotkey(&mut self, c: char) -> Option<Option<usize>> {
         let c = c.to_lowercase().next()?;
-        let at = self.widgets().find(|(_, w)| w.focusable() && draw::hotkey(&w.label) == Some(c)).map(|(at, _)| at)?;
+        let (at, label) = self
+            .widgets()
+            .find(|(_, w)| (w.focusable() || matches!(w.kind, Kind::Label)) && draw::hotkey(&w.label) == Some(c))
+            .map(|(at, w)| (at, matches!(w.kind, Kind::Label)))?;
+        if label {
+            self.focus = self.stops().into_iter().find(|&stop| stop > at)?;
+            return Some(None);
+        }
         self.focus = at;
         Some(self.activate(at))
     }
@@ -440,6 +474,7 @@ impl Form {
         let normal = Theme::style(fg, bg);
         let hot = if self.danger { Theme::bold(c.danger_fg, c.danger_bg) } else { Theme::bold(c.dialog_title, bg) };
         let focused = Theme::bold(c.focus_fg, c.focus_bg);
+        let label_hot = hot;
         let max_inner = usize::from(screen.width.saturating_sub(12)).max(10);
         let natural = self
             .rows
@@ -486,7 +521,7 @@ impl Form {
                 let hot = if is_focused { focused } else { hot };
                 match &widget.kind {
                     Kind::Label => {
-                        draw::label(buf, x, y, &widget.label, w, normal, normal);
+                        draw::label(buf, x, y, &widget.label, w, normal, label_hot);
                     }
                     Kind::Input { field, .. } => {
                         let input = Theme::style(c.input_fg, c.input_bg);
@@ -545,8 +580,12 @@ impl Form {
             let mut line: Vec<(usize, (usize, usize), usize)> = Vec::new();
             let mut x = 0;
             for (col, widget) in widgets.iter().enumerate() {
+                let last = col + 1 == widgets.len();
                 let w = if alone && matches!(widget.kind, Kind::Input { .. } | Kind::Label) {
                     width
+                } else if last && matches!(widget.kind, Kind::Input { .. }) && widget.min_width == 0 {
+                    // The rest of the line.
+                    width.saturating_sub(x).max(10)
                 } else {
                     widget.natural().min(width)
                 };
@@ -623,6 +662,28 @@ mod tests {
         assert!(form.open_history());
         form.pick_history(1);
         assert_eq!(form.text_of("target"), "/b");
+    }
+
+    #[test]
+    fn inputs_in_rows_and_label_hot_keys() {
+        let mut form = Form::new("Hledat")
+            .row(|r| r.label("&Maska:").input("mask", "*", Vec::new()))
+            .row(|r| {
+                r.label("Velikost &od").input_w("min", "", Vec::new(), 8).label("do").input_w("max", "", Vec::new(), 8)
+            })
+            .buttons(&["&Hledat", "&Zrušit"], 0);
+        assert_eq!(form.hotkey('o'), Some(None));
+        form.field_mut().unwrap().insert('5');
+        assert_eq!(form.text_of("min"), "5");
+        form.hotkey('m');
+        form.field_mut().unwrap().insert('x');
+        assert_eq!(form.text_of("mask"), "x");
+        let lines = form.layout(60);
+        let mask_row = lines[0].as_ref().unwrap();
+        assert_eq!(mask_row[1].0 + mask_row[1].2, 60, "the mask input takes the rest of the row");
+        let size_row = lines[1].as_ref().unwrap();
+        assert_eq!(size_row[1].2, 8);
+        assert_eq!(size_row[3].2, 8);
     }
 
     #[test]
