@@ -17,7 +17,7 @@ use nearmc_vfs::fsinfo::{self, DiskInfo, MemoryInfo};
 use nearmc_vfs::ops::{self, Control, TreeSize};
 use nearmc_viewer::{Viewer, render as viewer_ui};
 
-use super::{App, Bg};
+use super::{App, Bg, archive};
 use crate::keys::{Key, KeyCode};
 
 /// How often the info panel reads disk and memory again.
@@ -365,6 +365,7 @@ impl App {
         let panel = &self.panels[1 - side];
         let entry: Option<Entry> = panel.current().filter(|e| !e.is_parent()).cloned();
         let key = entry.as_ref().map(|e| (panel.path.join(&e.name), e.size, e.modified));
+        let panel_path = panel.path.clone();
         let Side::QuickView(view) = &mut self.sides[side] else { return };
         if view.key == key {
             return;
@@ -380,7 +381,11 @@ impl App {
         if let Content::Dir { control, .. } = &view.content {
             control.cancel();
         }
+        let in_archive = archive::split(&panel_path).is_some();
         view.content = match (&entry, &key) {
+            (Some(entry), Some(_)) if in_archive && !entry.is_dir_like() => {
+                Content::Note(vec!["Soubor v archivu".to_string(), "F3 jej rozbalí a zobrazí".to_string()])
+            }
             (Some(entry), Some((path, ..))) => match entry.kind {
                 EntryKind::Dir | EntryKind::Symlink { to_dir: true, .. } => {
                     let control = Arc::new(Control::default());

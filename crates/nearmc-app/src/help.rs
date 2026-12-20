@@ -50,6 +50,8 @@ pub const LINES: &[&str] = &[
     "Shift+F4                 nový soubor v editoru",
     "F5 / F6                  kopírovat / přesunout (cíl: druhý panel;",
     "                         lomítko na konci = do adresáře)",
+    "Enter na archivu         otevřít zip / tar(.gz .xz .zst .bz2) jako adresář;",
+    "                         uvnitř F5 rozbalí, F3 zobrazí, jen pro čtení",
     "Shift+F5 / Shift+F6      kopie / přejmenování položky pod kurzorem",
     "Alt+F6                   odkaz: symbolický, relativní, pevný",
     "Ctrl+A                   atributy: práva rwx, setuid, setgid, sticky",

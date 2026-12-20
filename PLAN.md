@@ -425,6 +425,12 @@ Hotovo (crates `nearmc-core`, `nearmc-vfs`, `nearmc-ui`, `nearmc-app`, `nearmc-t
 - **Uživatelské menu** (`app/usermenu.rs`): `menu.toml` přes serde, podmenu jako vrstvy menu nad sebou (kaskádovitě), dotazy `%{…}` jako řada vstupních dialogů, příkaz přes `Request::Shell` v trvalém shellu.
 - **Zatím chybí:** uložení výsledků hledání do souboru, hledání v archivech (přijde s fází 7), porovnání podadresářů rekurzivně, úprava uživatelského menu přímo v menu (`Ins`/`Del` jako ve FARu), menu pro konkrétní adresář.
 
+**Fáze 7 (VFS – archivy a SFTP) – rozpracováno:**
+- **Archivy, čtení a rozbalení – hotovo:** `nearmc-vfs/src/archive.rs`. Cesta `…/fotky.zip/2026/leden` se rozloží (`archive::split`) na soubor archivu a adresář uvnitř, takže panel, historie, `..` i titulek fungují beze změny. `LocalFs::read_dir` při neúspěchu zkusí archiv. Index členů (`HashMap` rodič → děti, implicitní adresáře, poslední záznam taru vyhrává) se drží v cache podle velikosti a času souboru.
+- Formáty: zip (`zip`, deflate a bzip2), tar plain/gzip (`flate2`)/xz (`lzma-rust2`)/zstd (`ruzstd`)/bzip2 (`bzip2` nad `libbz2-rs-sys`). Vše čistý Rust, žádný C kompilátor.
+- **Rozbalení** (`archive::extract`) jde přes `ops::Ctx`, takže průběh, pauza, zrušení, konflikty a chyby jsou stejné jako u kopie. Tar se čte jednou od začátku a vybraní členové se zapíšou cestou. Názvy s `..` se zahodí a nic se nezapíše přes symbolický odkaz. V aplikaci `app/archive.rs`: `F5` z archivu = rozbalení, `F3`/`Enter` = rozbalení do `$TMP/nearmc-<pid>` a prohlížeč s cestou z archivu (`Viewer::set_path`), zápisové operace hlásí „jen pro čtení“, shell běží v adresáři archivu, sleduje se soubor archivu.
+- **Zbývá:** vytváření archivů (`Shift+F1`) a přidávání do zipu, 7z, archiv v archivu, velikosti adresářů a hledání (`Alt+F7`) uvnitř archivu, heslo k zašifrovanému zipu, SFTP.
+
 Z fáze 2 zbývá jen to, co terminál neumí: KeyBar podle držených modifikátorů a drag & drop přijdou s GPU frontendem.
 
 Zbývá z fází 1, 3 a 4: trvalý shell na Windows (ConPTY), fish a PowerShell, `CopyFileEx` s průběhem na Windows.

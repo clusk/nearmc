@@ -298,7 +298,7 @@ impl App {
         let active = Macros::of(&self.panels[self.active]);
         let passive = Macros::of(&self.panels[1 - self.active]);
         let command = expand(&template, active, Some(passive), &answers);
-        Some(Request::Shell { command, cwd: self.panels[self.active].path.clone() })
+        Some(Request::Shell { command, cwd: self.shell_dir(self.active) })
     }
 
     /// F4 in the user menu: the file in the editor (made from the default

@@ -163,6 +163,12 @@ impl Viewer {
         &self.path
     }
 
+    /// Shows `path` as the name of what is viewed (a copy unpacked from an
+    /// archive shows where it came from).
+    pub fn set_path(&mut self, path: PathBuf) {
+        self.path = path;
+    }
+
     #[must_use]
     pub const fn len(&self) -> u64 {
         self.src.len()

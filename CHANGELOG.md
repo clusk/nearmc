@@ -5,6 +5,33 @@ verze se řídí [sémantickým verzováním](https://semver.org/lang/cs/).
 
 ## [Nevydáno]
 
+Fáze 7, první krok: archivy jako adresáře (zatím jen pro čtení).
+
+### Přidáno
+- **Archivy jako adresáře:** `Enter` (nebo `Ctrl+PgDn`) na zip a tar,
+  i komprimovaném gzipem, xz, zstd nebo bzip2 (`.tar.gz`, `.tgz`,
+  `.tar.xz`, `.tar.zst`, `.tar.bz2`…, také `.jar` a `.apk`), otevře archiv
+  jako adresář. `..` vede zpět a kurzor zůstane na archivu. Seznam se čte
+  na pozadí jen jednou, nic se dopředu nerozbaluje a změněný archiv se
+  načte znovu sám. Funguje i `cd` do archivu z příkazové řádky.
+- Uvnitř archivu: velikosti, časy a práva členů, symbolické odkazy
+  (i na adresáře v archivu, dají se otevřít), adresáře bez vlastního záznamu
+  mají čas nejnovějšího obsahu.
+- **`F5` rozbalí** vybrané soubory a adresáře do druhého panelu s oknem
+  průběhu, pauzou a dotazy na existující soubory jako u kopírování.
+  Přepsaný soubor se nahradí až po úplném rozbalení. Ze zipu i taru se
+  obnoví časy a práva (bez setuid), symbolické a pevné odkazy.
+- **`F3`/`Enter` na souboru v archivu** ho rozbalí do dočasného adresáře
+  a otevře v prohlížeči pod jménem z archivu. Kopie se po skončení smažou.
+- Příkazy z panelu v archivu běží v adresáři s archivem.
+
+### Bezpečnost
+- Názvy členů, které by vedly mimo cíl (`..`, absolutní cesty), se
+  vynechají. Rozbalování nepůjde přes symbolický odkaz, který se právě
+  rozbalil. Zašifrované soubory ze zipu se nerozbalí (zatím bez hesla).
+- Archivy čte jen kód v Rustu (žádné knihovny v C), takže se stejně
+  sestaví na Linuxu, Windows i macOS.
+
 ## [0.6.0] – 2026-12-20
 
 Fáze 6: hledání souborů, porovnání adresářů a uživatelské menu.

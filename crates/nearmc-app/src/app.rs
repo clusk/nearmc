@@ -25,6 +25,7 @@ use crate::config::{Association, Config, PanelConfig};
 use crate::help;
 use crate::keys::{Key, KeyCode, Mouse, MouseKind};
 
+mod archive;
 mod compare;
 mod find;
 mod sides;
@@ -201,6 +202,10 @@ enum JobKind {
     Chmod,
     Sizes,
     Compare,
+    /// Unpacking from an archive (F5).
+    Extract,
+    /// Unpacking one file to show it (F3).
+    Peek,
 }
 
 /// A running operation.
@@ -284,14 +289,22 @@ impl Job {
             JobKind::Chmod => "Měním práva",
             JobKind::Sizes => "Počítám velikost",
             JobKind::Compare => "Porovnávám obsah",
+            JobKind::Extract | JobKind::Peek => "Rozbaluji",
         };
         let mut lines = vec![verb.to_string(), p.current.to_string_lossy().into_owned()];
         if let Some(target) = &p.target {
             lines.push("do".to_string());
             lines.push(target.to_string_lossy().into_owned());
         }
-        let with_file =
-            matches!(self.kind, JobKind::Copy | JobKind::Move | JobKind::Delete(DeleteMode::Wipe) | JobKind::Compare);
+        let with_file = matches!(
+            self.kind,
+            JobKind::Copy
+                | JobKind::Move
+                | JobKind::Delete(DeleteMode::Wipe)
+                | JobKind::Compare
+                | JobKind::Extract
+                | JobKind::Peek
+        );
         #[allow(clippy::cast_precision_loss, reason = "a progress fraction")]
         let file = with_file.then(|| if p.file_total > 0 { p.file_done as f64 / p.file_total as f64 } else { 0.0 });
         let summary = if self.kind == JobKind::Sizes {
@@ -533,6 +546,10 @@ pub struct App {
     compare_defaults: compare::CompareDefaults,
     /// File pairs (left, right) whose contents a job compares.
     compare_pairs: Vec<(OsString, OsString)>,
+    /// The running F3 unpack: its job, the copy and the path inside.
+    peek: Option<(u64, PathBuf, PathBuf)>,
+    /// Scratch directories with unpacked copies, removed at the end.
+    peek_dirs: Vec<PathBuf>,
 }
 
 impl App {
@@ -601,6 +618,8 @@ impl App {
             find_defaults: find::FindDefaults::default(),
             compare_defaults: compare::CompareDefaults::default(),
             compare_pairs: Vec::new(),
+            peek: None,
+            peek_dirs: Vec::new(),
         };
         app.load(0, options.left, None);
         app.load(1, options.right, None);
@@ -741,8 +760,8 @@ impl App {
     fn on_changed(&mut self, path: &Path) {
         let now = Instant::now();
         for side in 0..2 {
-            let dir = self.panels[side].path.as_path();
-            if path == dir || path.parent() == Some(dir) {
+            let dir = archive::watched(&self.panels[side].path);
+            if path == dir || path.parent() == Some(dir.as_path()) {
                 let first = self.changed[side].map_or(now, |(first, _)| first);
                 self.changed[side] = Some((first, now));
             }
@@ -770,7 +789,7 @@ impl App {
                         }
                         panel.push_history(&path);
                         panel.set_listing(path, entries, focus);
-                        self.watcher.watch(side, &self.panels[side].path);
+                        self.watcher.watch(side, &archive::watched(&self.panels[side].path));
                     }
                     Err(_) if auto => {
                         // The directory went away under us: go to what is left of it, quietly.
@@ -822,6 +841,10 @@ impl App {
         });
         if job.kind == JobKind::Compare {
             self.finish_compare(report);
+            return;
+        }
+        if job.kind == JobKind::Peek {
+            self.finish_peek(id, report);
             return;
         }
         if job.kind == JobKind::Sizes {
@@ -1132,8 +1155,8 @@ impl App {
                 self.sides.swap(0, 1);
                 self.seq.swap(0, 1);
                 self.changed.swap(0, 1);
-                self.watcher.watch(0, &self.panels[0].path);
-                self.watcher.watch(1, &self.panels[1].path);
+                self.watcher.watch(0, &archive::watched(&self.panels[0].path));
+                self.watcher.watch(1, &archive::watched(&self.panels[1].path));
                 self.active = 1 - a;
             }
             KeyCode::Char('r') if ctrl => self.reload(a),
@@ -1158,7 +1181,10 @@ impl App {
             KeyCode::Char('\\') if ctrl => self.load(a, PathBuf::from("/"), None),
             KeyCode::PageUp if ctrl => self.go_parent(),
             KeyCode::PageDown if ctrl => {
-                if self.panels[a].current().is_some_and(|e| e.is_dir_like() && !e.is_parent()) {
+                if self.panels[a]
+                    .current()
+                    .is_some_and(|e| (e.is_dir_like() && !e.is_parent()) || archive::is_archive(e))
+                {
                     return self.enter();
                 }
             }
@@ -1166,7 +1192,7 @@ impl App {
             KeyCode::F(2) if alt => self.location_menu(1),
             KeyCode::F(12) if alt => self.dir_history_menu(),
             KeyCode::F(8) if alt => self.command_history_menu(),
-            KeyCode::Char('o') if ctrl => return Some(Request::UserScreen { cwd: self.panels[a].path.clone() }),
+            KeyCode::Char('o') if ctrl => return Some(Request::UserScreen { cwd: self.shell_dir(a) }),
             KeyCode::Insert if plain => {
                 self.panels[a].toggle_current();
                 self.panels[a].move_cursor(1);
@@ -1561,13 +1587,25 @@ impl App {
             return None;
         }
         let path = panel.path.join(&entry.name);
+        let in_archive = self.in_archive(a);
         if entry.is_dir_like() {
             self.load(a, path, None);
+            None
+        } else if archive::is_archive(&entry) {
+            if in_archive {
+                self.nested_archive();
+            } else {
+                self.load(a, path, None);
+            }
+            None
+        } else if in_archive {
+            // Programs and associations need a real file: show it instead.
+            self.peek(path);
             None
         } else if let Some(request) = self.associated(&entry, Action::Open) {
             Some(request)
         } else if entry.is_executable() {
-            Some(Request::Shell { command: format!("./{}", quote(&entry.display)), cwd: panel.path.clone() })
+            Some(Request::Shell { command: format!("./{}", quote(&entry.display)), cwd: self.panels[a].path.clone() })
         } else {
             Some(Request::Open(path))
         }
@@ -1623,14 +1661,14 @@ impl App {
                 }
                 _ => self.resolve(arg),
             };
-            if target.is_dir() {
+            if target.is_dir() || archive::split(&target).is_some() {
                 self.load(self.active, target, None);
             } else {
                 self.message("cd", vec![format!("Adresář {} neexistuje", target.display())]);
             }
             return None;
         }
-        Some(Request::Shell { command, cwd: self.panels[self.active].path.clone() })
+        Some(Request::Shell { command, cwd: self.shell_dir(self.active) })
     }
 
     /// Reloads both panels after an external command may have changed them.
@@ -1649,7 +1687,7 @@ impl App {
     pub fn after_shell(&mut self, cwd: Option<&Path>) {
         let a = self.active;
         match cwd {
-            Some(dir) if dir != self.panels[a].path && dir.is_dir() => {
+            Some(dir) if dir != self.shell_dir(a) && dir.is_dir() => {
                 let dir = dir.to_path_buf();
                 self.load(a, dir, None);
                 self.reload(1 - a);
@@ -1696,25 +1734,40 @@ impl App {
             return None;
         }
         if entry.is_dir_like() {
-            self.measure_dirs();
+            // Sizes inside an archive would need the whole index walked: not yet.
+            if !self.in_archive(self.active) {
+                self.measure_dirs();
+            }
+            return None;
+        }
+        let path = panel.path.join(&entry.name);
+        if self.in_archive(self.active) {
+            self.peek(path);
             return None;
         }
         if let Some(request) = self.associated(entry, Action::View) {
             return Some(request);
         }
-        let path = panel.path.join(&entry.name);
         self.open_viewer(&path);
         None
     }
 
     /// Alt+F3: the external viewer (`$PAGER`).
-    fn view_external(&self) -> Option<Request> {
+    fn view_external(&mut self) -> Option<Request> {
         let panel = &self.panels[self.active];
         let entry = panel.current().filter(|e| !e.is_dir_like())?;
-        Some(Request::View(panel.path.join(&entry.name)))
+        let path = panel.path.join(&entry.name);
+        if self.in_archive(self.active) {
+            self.peek(path);
+            return None;
+        }
+        Some(Request::View(path))
     }
 
     fn edit_current(&mut self) -> Option<Request> {
+        if self.refuse_in_archive(self.active) {
+            return None;
+        }
         let panel = &self.panels[self.active];
         let entry = panel.current()?;
         if entry.is_dir_like() {
@@ -1733,7 +1786,7 @@ impl App {
             },
         )?;
         let panel = &self.panels[self.active];
-        Some(Request::Shell { command: expand(template, panel, entry), cwd: panel.path.clone() })
+        Some(Request::Shell { command: expand(template, panel, entry), cwd: self.shell_dir(self.active) })
     }
 
     // ---- dialogs -----------------------------------------------------------
@@ -1767,6 +1820,10 @@ impl App {
     /// offered under its own name (a copy or rename next to it).
     fn transfer_form(&mut self, mode: ops::Mode, current: bool) {
         let side = self.active;
+        // From an archive only a copy elsewhere: nothing in it can change.
+        if (mode == ops::Mode::Move || current) && self.refuse_in_archive(side) {
+            return;
+        }
         let panel = &self.panels[side];
         let (sources, what, target) = if current {
             let Some(entry) = panel.current().filter(|e| !e.is_parent()) else { return };
@@ -1782,23 +1839,24 @@ impl App {
         if sources.is_empty() {
             return;
         }
+        let extract = self.in_archive(side);
         let (title, verb, button) = match (mode, current) {
+            (ops::Mode::Copy, _) if extract => ("Rozbalit", "Rozbalit", "&Rozbalit"),
             (ops::Mode::Copy, _) => ("Kopírovat", "Kopírovat", "&Kopírovat"),
             (ops::Mode::Move, false) => ("Přesunout", "Přesunout", "Přes&unout"),
             (ops::Mode::Move, true) => ("Přejmenovat", "Přejmenovat nebo přesunout", "Přej&menovat"),
         };
         let defaults = self.transfer_defaults;
+        let existing = ["&Ptát se", "Př&epsat", "Přeskoči&t", "Přepsat &starší", "Přejme&novat", "Př&ipojit"];
+        // Unpacking cannot append to what is there.
+        let existing = if extract { &existing[..5] } else { &existing[..] };
         let mut form = Form::new(title)
             .text(format!("{verb} {what} do:"))
             .input("target", &target, self.target_history.clone())
             .separator()
             .text("Když cíl existuje:")
-            .radios(
-                0,
-                &["&Ptát se", "Př&epsat", "Přeskoči&t", "Přepsat &starší", "Přejme&novat", "Př&ipojit"],
-                defaults.existing,
-            );
-        if mode == ops::Mode::Copy {
+            .radios(0, existing, defaults.existing.min(existing.len() - 1));
+        if mode == ops::Mode::Copy && !extract {
             form = form
                 .separator()
                 .check(
@@ -1810,6 +1868,7 @@ impl App {
         }
         let form = form.separator().buttons(&[button, "&Zrušit"], 0);
         let title = match (mode, current) {
+            (ops::Mode::Copy, _) if extract => "Rozbalení",
             (ops::Mode::Copy, _) => "Kopírování",
             (ops::Mode::Move, false) => "Přesun",
             (ops::Mode::Move, true) => "Přejmenování",
@@ -1819,6 +1878,9 @@ impl App {
 
     /// Alt+F6: links to the selected items.
     fn link_form(&mut self) {
+        if self.refuse_in_archive(self.active) {
+            return;
+        }
         let side = self.active;
         let (sources, what) = self.targets();
         let [first, ..] = sources.as_slice() else { return };
@@ -1841,6 +1903,9 @@ impl App {
 
     /// Ctrl+A: permission bits of the selected items.
     fn attributes_form(&mut self) {
+        if self.refuse_in_archive(self.active) {
+            return;
+        }
         let side = self.active;
         let panel = &self.panels[side];
         let entries: Vec<&Entry> = panel.targets();
@@ -1909,6 +1974,9 @@ impl App {
 
     /// Shift+F4: a new file, straight to the editor.
     fn new_file_dialog(&mut self) {
+        if self.refuse_in_archive(self.active) {
+            return;
+        }
         let dialog = InputDialog::new("Nový soubor", "Název souboru k úpravě:", "");
         self.layers.push(Layer::Input(dialog, InputPurpose::NewFile));
     }
@@ -2020,6 +2088,15 @@ impl App {
         let target = self.resolve(&text);
         let existing = form.radio_of(0);
         self.transfer_defaults.existing = existing;
+        if archive::split(&target).is_some() {
+            self.message(title, vec!["Do archivu zatím zapisovat neumím.".to_string()]);
+            return;
+        }
+        if sources.first().is_some_and(|s| archive::split(s).is_some()) {
+            let existing = EXISTING.get(existing).copied().unwrap_or_default();
+            self.start_extract(sources, &target, existing, side);
+            return;
+        }
         if mode == ops::Mode::Copy {
             self.transfer_defaults.preserve = form.check_of("preserve").is_on();
             self.transfer_defaults.follow = form.check_of("follow").is_on();
@@ -2116,6 +2193,9 @@ impl App {
     }
 
     fn mkdir_dialog(&mut self) {
+        if self.refuse_in_archive(self.active) {
+            return;
+        }
         let dialog = InputDialog::new("Nový adresář", "Název adresáře (může být i a/b/c):", "");
         self.layers.push(Layer::Input(dialog, InputPurpose::Mkdir));
     }
@@ -2174,6 +2254,9 @@ impl App {
     }
 
     fn delete_dialog(&mut self, mode: DeleteMode) {
+        if self.refuse_in_archive(self.active) {
+            return;
+        }
         let (paths, what) = self.targets();
         if paths.is_empty() {
             return;

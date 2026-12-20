@@ -17,7 +17,17 @@ impl Vfs for LocalFs {
     fn read_dir(&self, path: &Path) -> io::Result<Vec<Entry>> {
         let mut names = Names::default();
         let mut entries = Vec::new();
-        for item in fs::read_dir(path)? {
+        let items = match fs::read_dir(path) {
+            Ok(items) => items,
+            // Not a directory on the disk: maybe one inside an archive.
+            Err(err) => {
+                return match crate::archive::split(path) {
+                    Some((archive, inner)) => crate::archive::read_dir(&archive, &inner),
+                    None => Err(err),
+                };
+            }
+        };
+        for item in items {
             let Ok(item) = item else { continue };
             let name = item.file_name();
             let full = item.path();

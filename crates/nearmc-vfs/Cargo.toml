@@ -13,6 +13,13 @@ nearmc-core.workspace = true
 trash.workspace = true
 notify.workspace = true
 fs4.workspace = true
+chrono.workspace = true
+zip.workspace = true
+tar.workspace = true
+flate2.workspace = true
+bzip2.workspace = true
+ruzstd.workspace = true
+lzma-rust2.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 uzers.workspace = true

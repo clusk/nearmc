@@ -99,6 +99,9 @@ stylu lynx: `→` vstoupí do adresáře, `←` vrátí o úroveň výš.
 - **Porovnání adresářů** (`F9`): vybere, co druhý panel nemá, a podle volby
   novější soubory, soubory jiné velikosti, nebo soubory s jiným obsahem
   (ten se porovná na pozadí s oknem průběhu).
+- **Archivy jako adresáře:** `Enter` na zipu nebo taru (i `.tar.gz`, `.tar.xz`,
+  `.tar.zst`, `.tar.bz2`) ho otevře jako adresář, `F5` rozbalí vybrané
+  do druhého panelu a `F3` zobrazí soubor z archivu. Zatím jen pro čtení.
 - **Uživatelské menu `F2`** ze souboru `menu.toml` vedle configu (`F4` v menu
   ho otevře): klávesy, podmenu, masky, makra `%f %p %d %n %s` pro aktivní
   a `%F %P %D %N %S` pro druhý panel a dotazy `%{Otázka:výchozí}`.
@@ -267,7 +270,8 @@ command = ["git status", "git stash list"]   # řádky se spustí po sobě
       a rostoucí soubory), rychlý náhled, info panel, strom (v0.5.0)
 - [x] **Fáze 6:** hledání souborů `Alt+F7` s dočasným panelem, porovnání
       adresářů, uživatelské menu `F2` (v0.6.0)
-- [ ] **Fáze 7:** SFTP a archivy jako adresáře
+- [ ] **Fáze 7:** archivy jako adresáře (čtení a rozbalení hotové), vytváření
+      archivů, SFTP
 - [ ] **Fáze 8:** nastavení v `F9`, další palety, čeština i angličtina
 - [ ] **Fáze 9:** grafický frontend s GPU (okno na Linuxu, Windows a macOS)
 - [ ] **Fáze 10:** interní editor, pluginy v Rustu (později i ve WASM)
@@ -298,7 +302,7 @@ cargo fmt --all
 | Crate | Obsah |
 |---|---|
 | `nearmc-core` | model panelu, řazení, masky, režimy zobrazení; bez I/O |
-| `nearmc-vfs` | souborové systémy, operace se soubory, sledování změn |
+| `nearmc-vfs` | souborové systémy, archivy, operace se soubory, sledování změn |
 | `nearmc-ui` | vykreslování do bufferu, témata, dialogy |
 | `nearmc-viewer` | prohlížeč: čtení po blocích, kódování, hledání, hex |
 | `nearmc-find` | hledání souborů: souběžný průchod, `.gitignore`, obsah, regex |
