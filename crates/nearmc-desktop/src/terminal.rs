@@ -147,6 +147,19 @@ impl Terminal {
         self.term.scroll_display(Scroll::Delta(lines));
     }
 
+    /// The first row on screen, counted from the oldest line kept.
+    #[must_use]
+    pub fn top_line(&self) -> usize {
+        let grid = self.term.grid();
+        grid.history_size().saturating_sub(grid.display_offset())
+    }
+
+    /// How many lines of history the screen is scrolled back.
+    #[must_use]
+    pub fn display_offset(&self) -> usize {
+        self.term.grid().display_offset()
+    }
+
     pub fn scroll_to_bottom(&mut self) {
         self.term.scroll_display(Scroll::Bottom);
     }

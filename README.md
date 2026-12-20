@@ -225,6 +225,7 @@ změnit v `F9`, a navíc:
 ```toml
 language = "auto"                     # auto (podle LANG) | cs | en
 keymap = "far"                        # far | mc (klávesy Midnight Commanderu)
+smooth_scroll = true                  # okno posouvá seznamy plynule
 shell = ""                            # prázdné = $SHELL, na Windows PowerShell; jinak bash | zsh | pwsh | cmd | cesta
 icons = "simple"                      # off | simple | nerd
 favorites = ["/home/uzivatel/projekty", "/mnt/c/Users"]

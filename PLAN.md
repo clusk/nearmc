@@ -549,7 +549,8 @@ Fáze 8 je hotová.
 - [x] F4 bez `$EDITOR`: na Windows Poznámkový blok, jinde mcedit nebo nano v terminálu okna.
 - [x] Výběr textu v terminálu myší (tažení, dvojklik slovo, trojklik řádek), kopírování `Ctrl+Shift+C`, `Ctrl+Ins` a `Ctrl+C` při výběru, vkládání `Ctrl+Shift+V`, `Shift+Ins`, pravým tlačítkem (bez výběru) a prostředním. Programům, které chtějí myš (mc, htop), jdou kliky jim; výběr pak se `Shift`. V panelech `Ctrl+V` a `Shift+Ins` vkládají do příkazové řádky.
 - [x] Volba shellu: `shell` v config.toml a F9 → Shell (nalezené shelly, „Jiný…“). Platí pro okno i terminál a změna platí hned.
-- [ ] Plynulé scrollování, držené modifikátory pro KeyBar, nastavení písma, binárky v Releases.
+- [x] Plynulé scrollování v okně: seznamy panelů a obrazovka shellu (kolečko, historie) dojedou na místo. Touchpad se sčítá po řádcích. Vypíná se `smooth_scroll = false`.
+- [ ] Držené modifikátory pro KeyBar, nastavení písma, binárky v Releases.
 
 ### Fáze 10: Editor a pluginy
 - Interní editor (`ropey`): undo/redo, bloky, hledání a nahrazení, kódování, konce řádků, klávesy podle FAR editoru. Volitelně zvýraznění syntaxe.

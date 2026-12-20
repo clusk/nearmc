@@ -60,7 +60,7 @@ fn draws_the_panels() {
     assert_eq!(renderer.grid(target), (cols, rows));
     let mut buffer = Buffer::empty(Rect::new(0, 0, cols, rows));
     let cursor = app.render(buffer.area, &mut buffer);
-    let pixels = gpu.render_offscreen(&mut renderer, &Frame { buffer: &buffer, cursor, target });
+    let pixels = gpu.render_offscreen(&mut renderer, &Frame { buffer: &buffer, cursor, target, slides: &[] });
     if let Some(path) = std::env::var_os("NEARMC_SHOT") {
         save_png(Path::new(&path), target.0, target.1, &pixels);
     }
@@ -166,11 +166,79 @@ fn draws_the_user_screen() {
     let target = ((f32::from(cols) * m.width) as u32, (f32::from(rows) * m.height) as u32);
     let mut buffer = Buffer::empty(Rect::new(0, 0, cols, rows));
     let cursor = console.render(&mut buffer);
-    let pixels = gpu.render_offscreen(&mut renderer, &Frame { buffer: &buffer, cursor, target });
+    let pixels = gpu.render_offscreen(&mut renderer, &Frame { buffer: &buffer, cursor, target, slides: &[] });
     if let Some(path) = std::env::var_os("NEARMC_SHOT_CONSOLE") {
         save_png(Path::new(&path), target.0, target.1, &pixels);
     }
     // The word is drawn in red somewhere.
     let red = pixels.as_chunks::<4>().0.iter().any(|p| p[0] > 150 && p[1] < 100 && p[2] < 100);
     assert!(red, "red text");
+}
+
+/// Smooth scrolling: half way through a slide the list sits between two
+/// rows, clipped to the list; the frame around it stays put.
+#[test]
+fn slides_the_list() {
+    use nearmc_app::{Key, KeyCode};
+    use nearmc_desktop::smooth::{Region, Smoother};
+
+    let _gpu = gpu_lock();
+    let Some(gpu) = Gpu::new(Gpu::instance(), None) else {
+        eprintln!("no adapter, skipped");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    for i in 0..80 {
+        std::fs::write(dir.path().join(format!("soubor-{i:02}.txt")), "x").unwrap();
+    }
+    let options =
+        Options { left: dir.path().to_path_buf(), right: dir.path().to_path_buf(), config_path: None, waker: None };
+    let mut app = App::new(options);
+    settle(&mut app);
+    let mut renderer =
+        GridRenderer::new(&gpu.device, nearmc_desktop::gpu::OFFSCREEN_FORMAT, FontConfig::default(), 1.0);
+    let m = renderer.metrics();
+    let (cols, rows) = (100u16, 30u16);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let target = ((f32::from(cols) * m.width) as u32, (f32::from(rows) * m.height) as u32);
+    let mut smooth = Smoother::default();
+    let mut frame = |app: &mut App, smooth: &mut Smoother, elapsed: Duration| {
+        let mut buffer = Buffer::empty(Rect::new(0, 0, cols, rows));
+        let cursor = app.render(buffer.area, &mut buffer);
+        let regions: Vec<Region> = app
+            .scroll_regions()
+            .iter()
+            .map(|r| Region { area: r.area, key: r.key, top: r.top, animate: true })
+            .collect();
+        let slides = smooth.update(&regions, &buffer, elapsed);
+        let pixels = gpu.render_offscreen(&mut renderer, &Frame { buffer: &buffer, cursor, target, slides: &slides });
+        (pixels, regions, slides.len())
+    };
+    let (_, regions, _) = frame(&mut app, &mut smooth, Duration::ZERO);
+    assert_eq!(regions.len(), 2, "both panels slide");
+    let list = regions[0].area;
+    // Down until the list scrolls.
+    while app.scroll_regions()[0].top == 0 {
+        app.handle_key(Key::plain(KeyCode::Down));
+        let _ = frame(&mut app, &mut smooth, Duration::from_secs(1));
+    }
+    for _ in 0..2 {
+        app.handle_key(Key::plain(KeyCode::Down));
+    }
+    let (sliding, _, count) = frame(&mut app, &mut smooth, Duration::from_millis(30));
+    assert_eq!(count, 1, "the active list slides");
+    if let Some(path) = std::env::var_os("NEARMC_SHOT_SLIDE") {
+        save_png(Path::new(&path), target.0, target.1, &sliding);
+    }
+    let (settled, _, count) = frame(&mut app, &mut smooth, Duration::from_secs(1));
+    assert_eq!(count, 0);
+    // The list differs half way, the header row above it does not.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let row_bytes = |pixels: &[u8], row: u16| {
+        let (y0, y1) = ((f32::from(row) * m.height) as usize, (f32::from(row + 1) * m.height) as usize);
+        let width = target.0 as usize * 4;
+        pixels[y0 * width..y1 * width].to_vec()
+    };
+    assert_eq!(row_bytes(&sliding, list.y - 1), row_bytes(&settled, list.y - 1), "the header stays");
+    assert_ne!(row_bytes(&sliding, list.y + 2), row_bytes(&settled, list.y + 2), "the rows are on their way");
 }

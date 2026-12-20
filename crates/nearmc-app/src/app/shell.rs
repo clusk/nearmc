@@ -21,6 +21,12 @@ impl App {
         &self.config.shell
     }
 
+    /// `smooth_scroll` from the settings (a frontend that can slide lists).
+    #[must_use]
+    pub fn smooth_scroll(&self) -> bool {
+        self.config.smooth_scroll
+    }
+
     /// For the F9 menu: "auto (pwsh)" or the chosen shell's name.
     pub(super) fn shell_label(&self) -> String {
         let name =

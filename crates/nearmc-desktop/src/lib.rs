@@ -9,8 +9,9 @@ pub mod font;
 pub mod gpu;
 pub mod input;
 pub mod renderer;
+pub mod smooth;
 pub mod terminal;
 
 pub use font::{CellMetrics, FontConfig};
-pub use renderer::{Frame, GridRenderer};
+pub use renderer::{Frame, GridRenderer, Slide};
 pub use wgpu;

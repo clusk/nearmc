@@ -449,7 +449,7 @@ mod tests {
         // Glued, the shell would run `echo zbyteecho "cele"`.
         assert!(out.contains("cele\r\n") && !out.contains("zbyteecho"), "{program}: {out:?}");
 
-        let sub = dir.path().join("pod adresář");
+        let sub = dir.path().join("pod adresář 目录");
         std::fs::create_dir(&sub).unwrap();
         session.cd(&sub).unwrap();
         assert!(session.wait_idle(Duration::from_secs(10), |_| {}));
@@ -550,7 +550,7 @@ mod tests {
         session.run("echo nearmc-ok").unwrap();
         let out = wait(&mut session);
         assert!(out.contains("nearmc-ok"), "{out:?}");
-        let sub = dir.path().join("pod adresář");
+        let sub = dir.path().join("pod adresář 目录");
         std::fs::create_dir(&sub).unwrap();
         session.cd(&sub).unwrap();
         wait(&mut session);

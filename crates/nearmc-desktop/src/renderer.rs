@@ -5,7 +5,8 @@
 use std::mem::size_of;
 
 use bytemuck::{Pod, Zeroable};
-use nearmc_app::Buffer;
+use nearmc_app::{Buffer, Rect};
+use ratatui_core::buffer::Cell;
 use ratatui_core::style::{Color, Modifier};
 
 use crate::atlas::{GlyphAtlas, GlyphKey};
@@ -87,6 +88,30 @@ pub struct Frame<'a> {
     pub cursor: Option<(u16, u16)>,
     /// Render target size in physical pixels.
     pub target: (u32, u32),
+    /// Parts of the grid drawn sliding (smooth scrolling) instead of from
+    /// `buffer`.
+    pub slides: &'a [Slide],
+}
+
+/// A part of the grid caught between two scroll positions: its rows drawn
+/// `offset` of a row higher than their cells, clipped to `area`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slide {
+    /// In cells.
+    pub area: Rect,
+    /// `area.height + 1` rows of `area.width` cells; `None` is an empty row.
+    pub rows: Vec<Option<Vec<Cell>>>,
+    /// How far up, 0 to 1 of a row.
+    pub offset: f32,
+    /// The background of empty rows.
+    pub blank: Color,
+}
+
+/// Instance ranges drawn clipped to a rectangle (in pixels).
+struct Clip {
+    scissor: (u32, u32, u32, u32),
+    rects: std::ops::Range<u32>,
+    glyphs: std::ops::Range<u32>,
 }
 
 pub struct GridRenderer {
@@ -108,6 +133,11 @@ pub struct GridRenderer {
     // Reused between frames.
     rect_scratch: Vec<RectInstance>,
     glyph_scratch: Vec<GlyphInstance>,
+    /// The instances before these are drawn unclipped.
+    base: (u32, u32),
+    clips: Vec<Clip>,
+    /// The size of the last frame, to reset the scissor rectangle.
+    target: (u32, u32),
 }
 
 impl GridRenderer {
@@ -254,6 +284,9 @@ impl GridRenderer {
             glyphs: Instances::new(device, "nearmc glyph instances"),
             rect_scratch: Vec::new(),
             glyph_scratch: Vec::new(),
+            base: (0, 0),
+            clips: Vec::new(),
+            target: (1, 1),
         }
     }
 
@@ -340,50 +373,14 @@ impl GridRenderer {
         let mut glyphs = std::mem::take(&mut self.glyph_scratch);
         rects.clear();
         glyphs.clear();
-        // Whole pixels, so the grid stays crisp.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "cell sizes are small")]
-        let (cell_w, cell_h) = (m.width as u32, m.height as u32);
+        let sliding = |x: u16, y: u16| frame.slides.iter().any(|s| s.area.contains((x, y).into()));
         for y in area.top()..area.bottom() {
             for x in area.left()..area.right() {
-                let cell = &buffer[(x, y)];
-                let reversed = cell.modifier.contains(Modifier::REVERSED);
-                let (fg, bg) = if reversed { (cell.bg, cell.fg) } else { (cell.fg, cell.bg) };
-                let (fg, bg) = (self.color(fg, DEFAULT_FG), self.color(bg, DEFAULT_BG));
-                let (px, py) = (f32::from(x - area.x) * m.width, f32::from(y - area.y) * m.height);
-                rects.push(RectInstance { pos: [px, py], size: [m.width, m.height], color: bg });
-                if cell.modifier.contains(Modifier::UNDERLINED) {
-                    let thick = (m.height / 14.0).round().max(1.0);
-                    rects.push(RectInstance { pos: [px, py + m.baseline + thick], size: [m.width, thick], color: fg });
+                if sliding(x, y) {
+                    continue;
                 }
-                let Some(ch) = cell.symbol().chars().next().filter(|c| !c.is_whitespace()) else { continue };
-                let bold = cell.modifier.contains(Modifier::BOLD);
-                let italic = cell.modifier.contains(Modifier::ITALIC);
-                let drawn = boxes::is_drawn(ch);
-                let key = GlyphKey {
-                    ch,
-                    drawn,
-                    bold: bold && !drawn,
-                    italic: italic && !drawn,
-                    size_bits: m.font_px.to_bits() ^ m.height.to_bits(),
-                };
-                let family = self.family.clone();
-                let glyph = self.atlas.get(queue, key, || {
-                    if drawn {
-                        boxes::draw(ch, cell_w, cell_h, m.baseline)
-                    } else {
-                        font::rasterize(ch, family.as_deref(), bold, italic, m.font_px, m.height)
-                    }
-                });
-                let Some(glyph) = glyph else { continue };
-                glyphs.push(GlyphInstance {
-                    pos: [px + glyph.left, py + m.baseline - glyph.top],
-                    size: [glyph.width, glyph.height],
-                    uv_pos: [glyph.x, glyph.y],
-                    uv_size: [glyph.width, glyph.height],
-                    color: fg,
-                    flags: u32::from(glyph.color),
-                    _pad: [0; 3],
-                });
+                let (px, py) = (f32::from(x - area.x) * m.width, f32::from(y - area.y) * m.height);
+                self.push_cell(queue, &mut rects, &mut glyphs, &buffer[(x, y)], px, py);
             }
         }
         if let Some((cx, cy)) = frame.cursor.filter(|(x, y)| area.contains((*x, *y).into())) {
@@ -393,23 +390,123 @@ impl GridRenderer {
             let bar = (m.width / 6.0).round().max(2.0);
             rects.push(RectInstance { pos: [px, py], size: [bar, m.height], color });
         }
+        let count = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
+        self.base = (count(rects.len()), count(glyphs.len()));
+        self.clips.clear();
+        for slide in frame.slides {
+            let (r0, g0) = (count(rects.len()), count(glyphs.len()));
+            let x0 = f32::from(slide.area.x.saturating_sub(area.x)) * m.width;
+            let y0 = f32::from(slide.area.y.saturating_sub(area.y)) * m.height;
+            let blank = Cell::default().set_bg(slide.blank).clone();
+            for (r, row) in slide.rows.iter().enumerate() {
+                #[allow(clippy::cast_precision_loss, reason = "a few rows")]
+                let py = y0 + (r as f32 - slide.offset) * m.height;
+                for col in 0..slide.area.width {
+                    let cell = row.as_ref().and_then(|cells| cells.get(usize::from(col))).unwrap_or(&blank);
+                    let px = x0 + f32::from(col) * m.width;
+                    self.push_cell(queue, &mut rects, &mut glyphs, cell, px, py);
+                }
+            }
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "pixels on screen")]
+            let px = |v: f32| v.round().max(0.0) as u32;
+            let (sx, sy) = (px(x0).min(frame.target.0), px(y0).min(frame.target.1));
+            let sw = px(f32::from(slide.area.width) * m.width).min(frame.target.0 - sx);
+            let sh = px(f32::from(slide.area.height) * m.height).min(frame.target.1 - sy);
+            self.clips.push(Clip {
+                scissor: (sx, sy, sw, sh),
+                rects: r0..count(rects.len()),
+                glyphs: g0..count(glyphs.len()),
+            });
+        }
+        self.target = frame.target;
         self.rect_scratch = rects;
         self.glyph_scratch = glyphs;
+    }
+
+    /// The instances of one cell at a pixel position.
+    fn push_cell(
+        &mut self,
+        queue: &wgpu::Queue,
+        rects: &mut Vec<RectInstance>,
+        glyphs: &mut Vec<GlyphInstance>,
+        cell: &Cell,
+        px: f32,
+        py: f32,
+    ) {
+        let m = self.metrics;
+        // Whole pixels, so the grid stays crisp.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "cell sizes are small")]
+        let (cell_w, cell_h) = (m.width as u32, m.height as u32);
+        let reversed = cell.modifier.contains(Modifier::REVERSED);
+        let (fg, bg) = if reversed { (cell.bg, cell.fg) } else { (cell.fg, cell.bg) };
+        let (fg, bg) = (self.color(fg, DEFAULT_FG), self.color(bg, DEFAULT_BG));
+        rects.push(RectInstance { pos: [px, py], size: [m.width, m.height], color: bg });
+        if cell.modifier.contains(Modifier::UNDERLINED) {
+            let thick = (m.height / 14.0).round().max(1.0);
+            rects.push(RectInstance { pos: [px, py + m.baseline + thick], size: [m.width, thick], color: fg });
+        }
+        let Some(ch) = cell.symbol().chars().next().filter(|c| !c.is_whitespace()) else { return };
+        let bold = cell.modifier.contains(Modifier::BOLD);
+        let italic = cell.modifier.contains(Modifier::ITALIC);
+        let drawn = boxes::is_drawn(ch);
+        let key = GlyphKey {
+            ch,
+            drawn,
+            bold: bold && !drawn,
+            italic: italic && !drawn,
+            size_bits: m.font_px.to_bits() ^ m.height.to_bits(),
+        };
+        let family = self.family.clone();
+        let glyph = self.atlas.get(queue, key, || {
+            if drawn {
+                boxes::draw(ch, cell_w, cell_h, m.baseline)
+            } else {
+                font::rasterize(ch, family.as_deref(), bold, italic, m.font_px, m.height)
+            }
+        });
+        let Some(glyph) = glyph else { return };
+        glyphs.push(GlyphInstance {
+            pos: [px + glyph.left, py + m.baseline - glyph.top],
+            size: [glyph.width, glyph.height],
+            uv_pos: [glyph.x, glyph.y],
+            uv_size: [glyph.width, glyph.height],
+            color: fg,
+            flags: u32::from(glyph.color),
+            _pad: [0; 3],
+        });
     }
 
     /// Draws the prepared frame into `pass`.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         pass.set_bind_group(0, &self.uniform_group, &[]);
-        if self.rects.count > 0 {
-            pass.set_pipeline(&self.rect_pipeline);
-            pass.set_vertex_buffer(0, self.rects.buffer.slice(..));
-            pass.draw(0..6, 0..self.rects.count);
+        let draw_rects = |pass: &mut wgpu::RenderPass<'_>, range: std::ops::Range<u32>| {
+            if !range.is_empty() {
+                pass.set_pipeline(&self.rect_pipeline);
+                pass.set_vertex_buffer(0, self.rects.buffer.slice(..));
+                pass.draw(0..6, range);
+            }
+        };
+        let draw_glyphs = |pass: &mut wgpu::RenderPass<'_>, range: std::ops::Range<u32>| {
+            if !range.is_empty() {
+                pass.set_pipeline(&self.glyph_pipeline);
+                pass.set_bind_group(1, &self.atlas_group, &[]);
+                pass.set_vertex_buffer(0, self.glyphs.buffer.slice(..));
+                pass.draw(0..6, range);
+            }
+        };
+        draw_rects(pass, 0..self.base.0.min(self.rects.count));
+        draw_glyphs(pass, 0..self.base.1.min(self.glyphs.count));
+        for clip in &self.clips {
+            let (x, y, w, h) = clip.scissor;
+            if w == 0 || h == 0 {
+                continue;
+            }
+            pass.set_scissor_rect(x, y, w, h);
+            draw_rects(pass, clip.rects.clone());
+            draw_glyphs(pass, clip.glyphs.clone());
         }
-        if self.glyphs.count > 0 {
-            pass.set_pipeline(&self.glyph_pipeline);
-            pass.set_bind_group(1, &self.atlas_group, &[]);
-            pass.set_vertex_buffer(0, self.glyphs.buffer.slice(..));
-            pass.draw(0..6, 0..self.glyphs.count);
+        if !self.clips.is_empty() {
+            pass.set_scissor_rect(0, 0, self.target.0.max(1), self.target.1.max(1));
         }
     }
 

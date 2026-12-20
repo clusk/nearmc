@@ -274,7 +274,7 @@ mod tests {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
-        let sub = dir.path().join("pod adresář");
+        let sub = dir.path().join("pod adresář 目录");
         std::fs::create_dir(&sub).unwrap();
         let mut console = Console::new(program, (80, 24), None);
         console.start(dir.path());

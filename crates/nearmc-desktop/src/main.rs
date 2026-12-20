@@ -12,6 +12,7 @@ use nearmc_app::{App, Buffer, Config, Key, KeyCode, Mods, Mouse, MouseKind, Opti
 use nearmc_core::t;
 use nearmc_desktop::console::Console;
 use nearmc_desktop::gpu::Gpu;
+use nearmc_desktop::smooth::{Region, Smoother};
 use nearmc_desktop::terminal::{MouseButton as TermButton, SelectionKind};
 use nearmc_desktop::{FontConfig, Frame, GridRenderer, input};
 use winit::application::ApplicationHandler;
@@ -23,6 +24,9 @@ use winit::window::{Window, WindowId};
 
 /// Clicks closer together than this make a double (triple) click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+
+/// The user screen's key among the sliding regions (panels have hashes).
+const CONSOLE_KEY: u64 = u64::MAX;
 
 /// The longest the loop sleeps before polling the app again.
 const POLL: Duration = Duration::from_millis(100);
@@ -92,6 +96,13 @@ struct Desktop {
     console_shown: bool,
     /// The `shell` setting the console was started with.
     shell_setting: String,
+    smoother: Smoother,
+    last_frame: Instant,
+    /// The user screen's scroll position in the last frame: only a change
+    /// of it slides (new output just appears).
+    console_offset: usize,
+    /// Wheel movement not yet a whole step (touchpads send pixels).
+    wheel: f32,
     clipboard: Clipboard,
     /// The left button is down (a selection or a program's drag).
     left_down: bool,
@@ -156,6 +167,10 @@ impl Desktop {
             console: None,
             console_shown: false,
             shell_setting: String::new(),
+            smoother: Smoother::default(),
+            last_frame: Instant::now(),
+            console_offset: 0,
+            wheel: 0.0,
             clipboard: Clipboard::default(),
             left_down: false,
             last_click: None,
@@ -304,10 +319,27 @@ impl Desktop {
         } else {
             self.buffer = Buffer::empty(area);
         }
-        let cursor = match &self.console {
-            Some(console) if self.console_shown => console.render(&mut self.buffer),
-            _ => app.render(area, &mut self.buffer),
+        let (cursor, regions) = match &self.console {
+            Some(console) if self.console_shown => {
+                let cursor = console.render(&mut self.buffer);
+                let terminal = console.terminal();
+                let offset = terminal.display_offset();
+                let animate = offset != self.console_offset;
+                self.console_offset = offset;
+                (cursor, vec![Region { area, key: CONSOLE_KEY, top: terminal.top_line(), animate }])
+            }
+            _ => {
+                let cursor = app.render(area, &mut self.buffer);
+                let regions = app.scroll_regions();
+                let regions =
+                    regions.iter().map(|r| Region { area: r.area, key: r.key, top: r.top, animate: true }).collect();
+                (cursor, regions)
+            }
         };
+        let now = Instant::now();
+        let regions = if app.smooth_scroll() { regions } else { Vec::new() };
+        let slides = self.smoother.update(&regions, &self.buffer, now.duration_since(self.last_frame));
+        self.last_frame = now;
         let texture = match s.target.get_current_texture() {
             Ok(texture) => texture,
             Err(wgpu::SurfaceError::Outdated | wgpu::SurfaceError::Lost) => {
@@ -318,7 +350,7 @@ impl Desktop {
             Err(_) => return,
         };
         let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let frame = Frame { buffer: &self.buffer, cursor, target };
+        let frame = Frame { buffer: &self.buffer, cursor, target, slides: &slides };
         s.renderer.prepare(&s.gpu.device, &s.gpu.queue, &frame);
         let mut encoder = s.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         {
@@ -342,6 +374,10 @@ impl Desktop {
         s.gpu.queue.submit([encoder.finish()]);
         s.window.pre_present_notify();
         texture.present();
+        // A slide goes on frame by frame.
+        if self.smoother.moving() {
+            s.window.request_redraw();
+        }
     }
 
     /// Does what the app asked for; `false` means quit.
@@ -503,18 +539,26 @@ impl ApplicationHandler for Desktop {
                 self.mouse(kind, event_loop);
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                // Touchpads send pixels: they add up to whole steps of a row.
+                let row = self.surface.as_ref().map_or(20.0, |s| s.renderer.metrics().height);
+                #[allow(clippy::cast_possible_truncation, reason = "a scroll step")]
                 let lines = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
-                    #[allow(clippy::cast_possible_truncation, reason = "a scroll step")]
-                    MouseScrollDelta::PixelDelta(p) => (p.y / 20.0) as f32,
+                    MouseScrollDelta::PixelDelta(p) => (p.y / f64::from(row)) as f32,
                 };
-                if self.console_shown {
-                    self.console_wheel(lines);
+                self.wheel += lines;
+                let steps = self.wheel.trunc();
+                if steps == 0.0 {
                     return;
                 }
-                let kind = if lines > 0.0 { MouseKind::ScrollUp } else { MouseKind::ScrollDown };
+                self.wheel -= steps;
+                if self.console_shown {
+                    self.console_wheel(steps);
+                    return;
+                }
+                let kind = if steps > 0.0 { MouseKind::ScrollUp } else { MouseKind::ScrollDown };
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a few steps")]
-                for _ in 0..(lines.abs().round() as u32).clamp(1, 10) {
+                for _ in 0..(steps.abs() as u32).min(10) {
                     self.mouse(kind, event_loop);
                 }
             }

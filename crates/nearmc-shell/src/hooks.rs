@@ -37,8 +37,12 @@ setopt HIST_IGNORE_SPACE
 
 /// PowerShell (7 and Windows PowerShell 5): the user's profile has run by
 /// now; the hook wraps whatever prompt it set. `$?` must be read first.
-/// Passed as `-EncodedCommand`, which no execution policy blocks.
-const POWERSHELL: &str = r#"$global:__nearmc_prompt = $function:prompt
+/// Passed as `-EncodedCommand`, which no execution policy blocks. Output
+/// in UTF-8: the console code page (437 in English Windows) would turn
+/// other letters of the folder in the marker into `?` or their look-alikes.
+const POWERSHELL: &str = r#"[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$OutputEncoding = [Console]::OutputEncoding
+$global:__nearmc_prompt = $function:prompt
 function global:prompt {
     $s = if ($?) { 0 } elseif ($global:LASTEXITCODE) { $global:LASTEXITCODE } else { 1 }
     $d = $executionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath

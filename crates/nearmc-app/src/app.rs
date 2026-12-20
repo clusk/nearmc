@@ -42,6 +42,15 @@ use sides::{Side, SideKind};
 /// Wakes the frontend's event loop when background work has news.
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
+/// A list on screen that scrolls as a whole: rows of `area` show entries
+/// from `top` on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScrollRegion {
+    pub area: Rect,
+    pub key: u64,
+    pub top: usize,
+}
+
 /// Something only the frontend can do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
@@ -3175,6 +3184,29 @@ impl App {
         }
         self.background_jobs(buf, cmd_area, &theme);
         self.render_layers(0, area, buf, &theme, cursor)
+    }
+
+    /// The file lists drawn by the last [`Self::render`] that scroll as a
+    /// whole, for a frontend that slides them smoothly. Only one-column
+    /// lists without anything drawn over them; `key` changes when the list
+    /// itself does (another folder, view, sort, a refresh with other files).
+    #[must_use]
+    pub fn scroll_regions(&self) -> Vec<ScrollRegion> {
+        use std::hash::{Hash, Hasher};
+        if !self.layers.is_empty() {
+            return Vec::new();
+        }
+        (0..2)
+            .filter(|&side| matches!(self.sides[side], Side::Files) && self.geometry[side].stripes.len() == 1)
+            .filter(|&side| !self.panels[side].loading && self.geometry[side].list.height > 0)
+            .map(|side| {
+                let panel = &self.panels[side];
+                let mut hasher = std::hash::DefaultHasher::new();
+                (side, &panel.path, panel.view, panel.show_hidden, panel.entries().len()).hash(&mut hasher);
+                (format!("{:?}", panel.sort), panel.filter(), &panel.temporary).hash(&mut hasher);
+                ScrollRegion { area: self.geometry[side].list, key: hasher.finish(), top: panel.top }
+            })
+            .collect()
     }
 
     /// Draws the layers from `first` up; returns the text cursor.

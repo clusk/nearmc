@@ -79,6 +79,8 @@ pub struct Config {
     /// on Windows PowerShell).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub shell: String,
+    /// The window slides lists by a few rows instead of jumping.
+    pub smooth_scroll: bool,
     pub style: LineStyle,
     pub palette: PaletteKind,
     /// Icons in front of names: `off`, `simple` (any font) or `nerd`
@@ -110,6 +112,7 @@ impl Default for Config {
             language: LanguageSetting::default(),
             keymap: Profile::default(),
             shell: String::new(),
+            smooth_scroll: true,
             style: LineStyle::default(),
             palette: PaletteKind::default(),
             icons: IconSet::Off,
