@@ -270,8 +270,9 @@ mod tests {
         dir
     }
 
+    /// Paths below `root`, with `/` on every system.
     fn names(root: &Path, hits: &[Hit]) -> Vec<String> {
-        hits.iter().map(|h| h.path.strip_prefix(root).unwrap().to_string_lossy().into_owned()).collect()
+        hits.iter().map(|h| h.path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/")).collect()
     }
 
     fn todo() -> Matcher {

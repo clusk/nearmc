@@ -420,7 +420,8 @@ mod tests {
         assert_eq!(questions(template), [("Nové jméno".into(), "kopie.txt".into()), ("Jiné".into(), String::new())]);
         let answers = ["nové.txt".to_string()];
         let out = expand(template, Macros::of(&left), Some(Macros::of(&right)), &answers);
-        assert_eq!(out, "cp 'my file.txt' '/b c'/nové.txt && echo 'my file' '/a/my file.txt' x.tar.gz x.tar 100% ");
+        let full = quote(&PathBuf::from("/a").join("my file.txt").to_string_lossy());
+        assert_eq!(out, format!("cp 'my file.txt' '/b c'/nové.txt && echo 'my file' {full} x.tar.gz x.tar 100% "));
         left.toggle_current();
         left.set_cursor(1);
         left.toggle_current();

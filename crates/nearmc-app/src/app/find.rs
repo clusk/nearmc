@@ -441,7 +441,7 @@ impl App {
 /// and date) after it.
 fn hit_item(root: &std::path::Path, hit: &Hit, hex: bool) -> MenuItem {
     let relative = hit.path.strip_prefix(root).unwrap_or(&hit.path).to_string_lossy();
-    let label = if hit.dir { format!("{relative}/") } else { relative.into_owned() };
+    let label = if hit.dir { format!("{relative}{}", std::path::MAIN_SEPARATOR) } else { relative.into_owned() };
     let detail = match &hit.found {
         Some(found) if hex => format!("0x{:X}", found.offset),
         Some(found) => format!("{:>3}: {}", found.line, found.snippet),
@@ -504,9 +504,18 @@ mod tests {
         panic!("the search did not end");
     }
 
+    /// `/` between path components on every system.
+    fn slashes(path: &str) -> String {
+        path.replace('\\', "/")
+    }
+
+    fn panel_names(app: &App) -> Vec<String> {
+        app.panels[app.active].entries().iter().map(|e| slashes(&e.display)).collect()
+    }
+
     fn found(app: &App) -> Vec<String> {
         let Some(Layer::Find(view)) = app.layers.last() else { return Vec::new() };
-        let mut names: Vec<String> = view.list.items.iter().map(|i| i.label.clone()).collect();
+        let mut names: Vec<String> = view.list.items.iter().map(|i| slashes(&i.label)).collect();
         names.sort();
         names
     }
@@ -567,19 +576,17 @@ mod tests {
         assert!(app.layers.is_empty());
         let panel = &app.panels[app.active];
         assert!(panel.temporary.as_deref().is_some_and(|t| t.starts_with("Nalezeno")));
-        let names: Vec<&str> = panel.entries().iter().map(|e| e.display.as_str()).collect();
-        assert_eq!(names, ["..", "src/lib.rs", "src/main.rs"]);
+        assert_eq!(panel_names(&app), ["..", "src/lib.rs", "src/main.rs"]);
         assert!(screen(&mut app).contains("Nalezeno · *.rs"));
         fs::remove_file(root.join("src/lib.rs")).unwrap();
         press(&mut app, KeyCode::Char('r'), Mods::CTRL);
         settle(&mut app);
         let deadline = Instant::now() + Duration::from_secs(5);
-        while app.panels[app.active].entries().len() != 2 && Instant::now() < deadline {
+        while panel_names(&app).len() != 2 && Instant::now() < deadline {
             app.poll();
             thread::sleep(Duration::from_millis(5));
         }
-        let names: Vec<&str> = app.panels[app.active].entries().iter().map(|e| e.display.as_str()).collect();
-        assert_eq!(names, ["..", "src/main.rs"], "a refresh drops what is gone");
+        assert_eq!(panel_names(&app), ["..", "src/main.rs"], "a refresh drops what is gone");
         press(&mut app, KeyCode::Home, Mods::NONE);
         press(&mut app, KeyCode::Enter, Mods::NONE);
         settle(&mut app);
