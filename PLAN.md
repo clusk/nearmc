@@ -619,7 +619,7 @@ Phase 8 is done.
 - **Performance:** `criterion` benchmarks (loading and sorting 100,000+ entries, rendering a frame).
 - **Manually before a release:** a test matrix (Linux X11/Wayland, Windows 11, macOS, terminals for the TUI).
 
-**Status (towards v1.0):** lints, property tests of the core, the editor (edits against a model, undo, saving in every encoding) and the viewer search, snapshot tests of the main screens and dialogs (`nearmc-app`, as text, Linux only because of paths), headless renderer tests, key mapping tests, file operation tests on all three OSes (including non-UTF-8 names, symlink loops, permissions, cancelling), SFTP against a loopback server, and `criterion` benchmarks (`nearmc-core`, `nearmc-vfs`, `nearmc-app`) are in place. The first benchmarks made sorting about 40 % faster. Left: the manual test matrix before 1.0.
+**Status (towards v1.0):** lints, property tests of the core, the editor (edits against a model, undo, saving in every encoding) and the viewer search, snapshot tests of the main screens and dialogs (`nearmc-app`, as text, Linux only because of paths), headless renderer tests, key mapping tests, file operation tests on all three OSes (including non-UTF-8 names, symlink loops, permissions, cancelling), SFTP against a loopback server, and `criterion` benchmarks (`nearmc-core`, `nearmc-vfs`, `nearmc-app`) are in place. The first benchmarks made sorting about 40 % faster. Left: the manual test matrix before 1.0 ([docs/manual-tests.md](docs/manual-tests.md)).
 
 ---
 

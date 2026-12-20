@@ -472,6 +472,8 @@ dialogs (`insta`, Linux; after an intended change of the drawing:
 `INSTA_UPDATE=always cargo test -p nearmc-app snapshots` and check the diff)
 and file operations tested on a real file system: names that are not
 UTF-8, symlink loops, missing permissions, cancelling in the middle.
+What only a person can check (terminals, windows, keyboards, installing)
+is in [docs/manual-tests.md](docs/manual-tests.md).
 
 | Crate | Contents |
 |---|---|
