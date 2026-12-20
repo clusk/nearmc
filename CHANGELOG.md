@@ -5,6 +5,44 @@ verze se řídí [sémantickým verzováním](https://semver.org/lang/cs/).
 
 ## [Nevydáno]
 
+## [0.5.0] – 2026-12-20
+
+Fáze 5: prohlížeč, rychlý náhled, info panel a strom.
+
+### Přidáno
+- **Vestavěný prohlížeč `F3`** (nový crate `nearmc-viewer`): soubory
+  libovolné velikosti se čtou po 64KiB blocích s mezipamětí, nikdy celé.
+  Soubory s nulovou hlášenou velikostí (`/proc`) se načtou do paměti.
+- Textový a **hex režim** (`F4`), zalamování po slovech (`F2`), vodorovný
+  posun, tabulátory, široké znaky a kombinující diakritika. Binární soubory
+  se otevřou rovnou v hex.
+- **Kódování** (`F8`): UTF-8, UTF-16 LE/BE, Windows-1250, ISO-8859-2, CP852,
+  Windows-1252, ISO-8859-1, ISO-8859-15, Windows-1251, KOI8-R, CP866
+  a CP437. **Odhad kódování** podle BOM, rozložení nul (UTF-16), platnosti
+  UTF-8 a četnosti písmen.
+- **Hledání** (`F7`): text nebo bajty v hex zápisu, velikost písmen, celá
+  slova, pozpátku. `Shift+F7` a `Alt+F7` další a předchozí výskyt. Hledá se
+  po kouscích na pozadí s ukazatelem průběhu, `Esc` přeruší.
+- **Přejít na pozici** (`F5`, `Alt+F8`): `50%`, `0x1F00`, `1F00h`, `$1F00`
+  nebo desítkově.
+- **Sledování rostoucího souboru:** když je vidět konec, prohlížeč jde
+  za novými řádky jako `tail -f`.
+- `F6` v prohlížeči přepne do editoru, `F1` nápověda prohlížeče.
+- **`Ctrl+Q` rychlý náhled** v druhém panelu: soubor pod kurzorem
+  (procházení šipkami, `F2`, `F4`), u adresáře počet souborů a velikost
+  spočítané na pozadí.
+- **`Ctrl+L` info panel:** připojení, zařízení, systém souborů, velikost
+  a volné místo disku, paměť a swap, souhrn adresáře.
+- **`Ctrl+T` strom adresářů:** souborový panel vedle jde za vybraným
+  adresářem, `→`/`←` otevírají a zavírají větve, `Enter` přejde do panelu.
+  `F5`/`F6` a odkazy míří do adresáře vybraného ve stromu.
+- Myš v prohlížeči a v postranních panelech: kolečko posouvá, klik vybere
+  řádek stromu, lišta funkčních kláves reaguje na kliknutí.
+
+### Změněno
+- `F3` otevírá soubory ve vestavěném prohlížeči. `$PAGER` je na `Alt+F3`
+  (asociace souborů pro `F3` platí dál).
+
 ## [0.4.1] – 2026-12-20
 
 Opravy pro macOS a Windows: testy v CI teď běží i tam.
@@ -129,7 +167,8 @@ První funkční prototyp v terminálu.
 - Menu umístění s disky (ve WSL `C:`, `D:`…), historie adresářů, myš.
 - Pět stylů čar a tři palety, nápověda `F1`, uložení nastavení.
 
-[Nevydáno]: https://github.com/clusk/nearmc/compare/v0.4.1...HEAD
+[Nevydáno]: https://github.com/clusk/nearmc/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/clusk/nearmc/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/clusk/nearmc/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/clusk/nearmc/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/clusk/nearmc/compare/v0.2.0...v0.3.0

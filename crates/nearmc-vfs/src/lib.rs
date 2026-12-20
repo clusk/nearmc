@@ -1,6 +1,7 @@
 //! File systems the panels can show. For now only the local one; SFTP and
 //! archives come later behind the same [`Vfs`] trait.
 
+pub mod fsinfo;
 pub mod local;
 pub mod mounts;
 pub mod ops;

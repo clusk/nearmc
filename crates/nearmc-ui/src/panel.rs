@@ -211,6 +211,51 @@ pub fn render(
     Geometry { area, list, stripes: stripes.iter().map(|(extent, _)| *extent).collect() }
 }
 
+/// The frame of a panel that shows something else than files (quick view,
+/// info, tree): border, `title` on top, `status` in the line under the
+/// divider. Returns the area inside.
+pub fn frame(buf: &mut Buffer, area: Rect, title: &str, status: &str, active: bool, theme: &Theme) -> Rect {
+    let c = &theme.colors;
+    let l = &theme.lines;
+    draw::fill(buf, area, Theme::style(c.panel_fg, c.panel_bg));
+    if area.width < 4 || area.height < 4 {
+        return Rect::new(area.x, area.y, 0, 0);
+    }
+    let border = Theme::style(if active { c.border_active } else { c.border }, c.panel_bg);
+    let (x0, y0, w, h) = (area.x, area.y, area.width, area.height);
+    draw::frame(buf, area, &l.panel, border);
+    let divider_y = y0 + h - 3;
+    for x in x0 + 1..x0 + w - 1 {
+        draw::put(buf, x, divider_y, l.divider, border);
+    }
+    draw::put(buf, x0, divider_y, l.divider_left, border);
+    draw::put(buf, x0 + w - 1, divider_y, l.divider_right, border);
+    let text = format!(" {} ", draw::fit(title, usize::from(w.saturating_sub(6)), '…'));
+    let width = u16::try_from(draw::width(&text)).unwrap_or(0);
+    let style =
+        if active { Theme::bold(c.title_active_fg, c.title_active_bg) } else { Theme::style(c.title, c.panel_bg) };
+    draw::text(buf, x0 + (w - width.min(w)) / 2, y0, &text, width, style);
+    frame_status(buf, area, status, theme);
+    Rect::new(x0 + 1, y0 + 1, w - 2, h - 4)
+}
+
+/// The status line of a [`frame`].
+pub fn frame_status(buf: &mut Buffer, area: Rect, status: &str, theme: &Theme) {
+    if area.width < 4 || area.height < 4 {
+        return;
+    }
+    let width = area.width - 2;
+    let line = draw::pad(status, usize::from(width), theme.lines.truncation);
+    draw::text(
+        buf,
+        area.x + 1,
+        area.bottom() - 2,
+        &line,
+        width,
+        Theme::style(theme.colors.status, theme.colors.panel_bg),
+    );
+}
+
 /// Text of a non-name column.
 fn cell_text(entry: &Entry, column: Column) -> String {
     let date_time = |time| {

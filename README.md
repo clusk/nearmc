@@ -54,10 +54,34 @@ stylu lynx: `→` vstoupí do adresáře, `←` vrátí o úroveň výš.
   `Alt+F6` symbolický nebo pevný odkaz, `Ctrl+A` práva.
 - `F8` do koše, `Shift+Del` trvale, `Alt+Del` přepsat nulami a smazat.
 - `F3` na adresáři spočítá jeho velikost.
-- `F3` a `F4` otevřou soubor v `$PAGER` a `$EDITOR`. `Enter` otevře soubor
+- `F4` otevře soubor v `$EDITOR`, `Alt+F3` v `$PAGER`. `Enter` otevře soubor
   výchozí aplikací, ve WSL aplikací z Windows.
 - **Asociace souborů:** pro masky jako `*.png` nebo `*.md` jde v configu
   nastavit vlastní příkaz pro `Enter`, `F3` a `F4`.
+
+**Prohlížeč a panely s náhledem**
+- **Vestavěný prohlížeč `F3`** otevře hned i soubory o velikosti několika GB.
+  Čte jen bloky kolem obrazovky, nikdy ne celý soubor.
+- Textový a **hex režim** (`F4`). Binární soubory se rovnou otevřou v hex.
+  Zalamování po slovech (`F2`), vodorovný posun, tabulátory a široké znaky.
+- **Kódování s odhadem** (`F8`): UTF-8, UTF-16 LE/BE (i bez BOM),
+  Windows-1250, ISO-8859-2, CP852, Windows-1252, ISO-8859-1/15,
+  Windows-1251, KOI8-R, CP866 a CP437. Češtinu v kódováních Windows, ISO
+  a DOS rozezná podle četnosti písmen.
+- **Hledání `F7`**: text i bajty v hex zápisu, s rozlišením velikosti písmen
+  nebo bez, celá slova, pozpátku. `Shift+F7`/`Alt+F7` hledá další
+  a předchozí výskyt. Hledá se po kouscích na pozadí, takže obrazovka
+  nezamrzne a `Esc` hledání přeruší. 2 GB projde za zlomek sekundy.
+- **Přejít na pozici** (`F5`, `Alt+F8`): `50%`, `0x1F00`, `1F00h` nebo bajty.
+- **Rostoucí soubor se sleduje** jako `tail -f`, když je vidět jeho konec.
+  `F6` přepne do editoru.
+- **`Ctrl+Q` rychlý náhled**: druhý panel ukáže soubor pod kurzorem
+  (u adresáře počet souborů a velikost, spočítané na pozadí).
+- **`Ctrl+L` info panel**: připojení, zařízení, systém souborů, volné místo,
+  paměť a souhrn adresáře.
+- **`Ctrl+T` strom adresářů**: druhý panel jde za vybraným adresářem,
+  `→`/`←` otevírají a zavírají větve. `F5` míří do adresáře vybraného
+  ve stromu.
 
 **Příkazová řádka a shell**
 - **Trvalý shell** (bash nebo zsh): za panely běží jeden shell po celou dobu,
@@ -95,8 +119,12 @@ stylu lynx: `→` vstoupí do adresáře, `←` vrátí o úroveň výš.
 | `Alt+F1`: disky a oblíbené adresáře s klávesami 1–9 | `Alt+F8`: historie příkazů, `crg` najde oba příkazy s cargem |
 | ![Trvalý shell za Ctrl+O](docs/img/shell.png) | ![Okno průběhu kopírování](docs/img/progress.png) |
 | `Ctrl+O`: trvalý shell; alias a proměnná z dřívějších příkazů pořád platí, po `cd src` přejde panel za shellem | Průběh velké kopie: soubor i celek, rychlost a zbývající čas, pauza a běh na pozadí; FAR klasik |
-| ![Dotaz na existující cíl](docs/img/conflict.png) | |
-| Cíl už existuje: velikosti a data obou verzí, volba pro všechny další soubory; světlá paleta | |
+| ![Dotaz na existující cíl](docs/img/conflict.png) | ![Vestavěný prohlížeč s nalezeným slovem](docs/img/viewer.png) |
+| Cíl už existuje: velikosti a data obou verzí, volba pro všechny další soubory; světlá paleta | `F3`: vestavěný prohlížeč, nalezený výskyt slova „rozpočet“, FAR klasik |
+| ![Hex režim prohlížeče](docs/img/hex.png) | ![Rychlý náhled Ctrl+Q](docs/img/quickview.png) |
+| Binární soubor se otevře v hex režimu | `Ctrl+Q`: rychlý náhled souboru pod kurzorem v druhém panelu |
+| ![Strom adresářů Ctrl+T](docs/img/tree.png) | ![Info panel Ctrl+L](docs/img/info.png) |
+| `Ctrl+T`: strom adresářů, souborový panel jde za vybraným adresářem | `Ctrl+L`: disk, volné místo, paměť a souhrn adresáře |
 
 ## Instalace
 
@@ -189,8 +217,8 @@ edit = "code %f"                      # nebo výchozí chování
 - [x] **Fáze 4:** souborové operace naplno: dialogy konfliktů a chyb
       („všem dalším“), zachování vlastníka, časů a xattr, řídké soubory,
       rychlá kopie (reflink), pauza, běh na pozadí, odkazy, atributy (v0.4.0)
-- [ ] **Fáze 5:** interní prohlížeč (text, hex, kódování, velké soubory),
-      rychlý náhled, info panel, strom
+- [x] **Fáze 5:** interní prohlížeč (text, hex, kódování, hledání, velké
+      a rostoucí soubory), rychlý náhled, info panel, strom
 - [ ] **Fáze 6:** hledání souborů `Alt+F7`, porovnání adresářů, uživatelské menu
 - [ ] **Fáze 7:** SFTP a archivy jako adresáře
 - [ ] **Fáze 8:** nastavení v `F9`, další palety, čeština i angličtina
@@ -225,6 +253,7 @@ cargo fmt --all
 | `nearmc-core` | model panelu, řazení, masky, režimy zobrazení; bez I/O |
 | `nearmc-vfs` | souborové systémy, operace se soubory, sledování změn |
 | `nearmc-ui` | vykreslování do bufferu, témata, dialogy |
+| `nearmc-viewer` | prohlížeč: čtení po blocích, kódování, hledání, hex |
 | `nearmc-app` | logika aplikace, nezávislá na frontendu |
 | `nearmc-shell` | trvalý shell v pseudoterminálu, prompt hook pro bash a zsh |
 | `nearmc-tui` | terminálový frontend (crossterm) |

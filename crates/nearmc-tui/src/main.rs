@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use nearmc_app::{App, Config, Key, KeyCode, Mods, Mouse, MouseKind, Options, Request};
@@ -76,6 +76,9 @@ fn teardown_terminal(enhanced: bool) {
     let _ = execute!(out, DisableMouseCapture, DisableBracketedPaste, cursor::Show);
 }
 
+/// The longest the loop waits for input before polling the app again.
+const LOOP_WAIT: Duration = Duration::from_millis(30);
+
 fn run(terminal: &mut DefaultTerminal, left: PathBuf, right: PathBuf, enhanced: bool) -> Result<()> {
     // Background threads flag news; the loop polls often enough to notice.
     let woken = Arc::new(AtomicBool::new(false));
@@ -99,7 +102,10 @@ fn run(terminal: &mut DefaultTerminal, left: PathBuf, right: PathBuf, enhanced: 
             draw(terminal, &mut app)?;
             dirty = false;
         }
-        if !event::poll(Duration::from_millis(30))? {
+        // Sooner when the app has work due (a search runs in slices).
+        let wait =
+            app.next_refresh().map_or(LOOP_WAIT, |at| at.saturating_duration_since(Instant::now()).min(LOOP_WAIT));
+        if !event::poll(wait)? {
             continue;
         }
         let request = match event::read()? {

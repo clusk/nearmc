@@ -2,7 +2,7 @@
 
 Dvoupanelový správce souborů ve stylu **FAR Manageru 3** (s prvky Midnight Commanderu), napsaný v **Rustu**. Poběží na **Linuxu, Windows a macOS** jako nativní aplikace a vykresluje se přes **GPU** (wgpu). Renderer je inspirovaný projektem uwterm.
 
-> Stav: terminálová verze, fáze 1–4 hotové (podrobně v části „Stav“ níže).
+> Stav: terminálová verze, fáze 1–5 hotové (podrobně v části „Stav“ níže).
 
 ---
 
@@ -87,8 +87,10 @@ Jen inspirace a zdroj kódu ke zkopírování, žádná vazba mezi projekty.
 | Masky | `globset` / `wildmatch` | všude |
 | Řazení | `natord` | všude |
 | Šířka znaků | `unicode-width`, `unicode-segmentation` | všude |
-| Kódování (prohlížeč souborů) | `encoding_rs` (CP1250, ISO-8859-2, KOI8…) | všude |
-| Velké soubory | `memmap2` | všude |
+| Kódování (prohlížeč souborů) | vlastní tabulky jednobajtových kódování (`encoding_rs` nemá CP852 ani CP437) | všude |
+| Velké soubory | čtení po blocích s LRU mezipamětí (`memmap2` by potřeboval `unsafe`) | všude |
+| Hledání bajtů | `memchr` | všude |
+| Volné místo na disku | `fs4` (statvfs / GetDiskFreeSpaceEx) | všude |
 | Koš | `trash` | všude |
 | Terminál | `alacritty_terminal`, `portable-pty` (kód zkopírovaný z uwterm) | všude |
 | SSH/SFTP | `russh`, `russh-sftp` (kód zkopírovaný z uwterm-net) | všude |
@@ -119,7 +121,9 @@ nearmc/
 │   │                         archive (zip, tar, 7z…)
 │   │                         memory  (testy)
 │   ├── nearmc-ui           widgety nad ratatui: Panel, Dialog, Menu, KeyBar, CmdLine,
-│   │                       Viewer, Editor → kreslí do ratatui Buffer
+│   │                       Editor → kreslí do ratatui Buffer
+│   ├── nearmc-viewer       prohlížeč: zdroj po blocích, kódování a jejich odhad,
+│   │                       hledání (i hex), rozvržení textu a hex, kreslení
 │   ├── nearmc-app          App state, Action, keymap, update smyčka, job engine
 │   ├── nearmc-config       config, keymap profily, témata, historie
 │   ├── nearmc-render       wgpu renderer mřížky (kód zkopírovaný z uwterm), fonty,
@@ -398,6 +402,16 @@ Hotovo (crates `nearmc-core`, `nearmc-vfs`, `nearmc-ui`, `nearmc-app`, `nearmc-t
 - **Úlohy:** víc operací naráz, okno průběhu se ukáže po 300 ms, `P` pauza, `N` na pozadí (ukazatel v příkazové řádce, `F12`), `Esc` se zeptá a mezitím operaci pozastaví. `F10` s běžící operací se zeptá, operace zruší a počká, až po sobě uklidí.
 - `Shift+F5`, `Shift+F6`, `Shift+F4`, `Alt+F6`, `Ctrl+A` (rozdílné hodnoty u více položek jako `[?]`, mění se jen změněné bity), `Alt+Del`, `F3` na adresáři.
 - CI: Linux (fmt, clippy, testy) a matice Windows + macOS (clippy, testy). Testů je 22 pro engine a 22 v aplikaci, včetně konfliktů, chyb, pauzy a přerušení.
+
+**Fáze 5 (Prohlížeč, náhledy, info, strom) – hotovo v TUI (v0.5.0):**
+- **Crate `nearmc-viewer`** nezávislý na aplikaci: `Viewer` (stav a pohyb), `render` (kreslení do `Buffer`), `search`, `encoding`.
+- **Zdroj:** bloky po 64 KiB, LRU 64 bloků (4 MiB), poziční čtení. `memmap2` nejde kvůli `unsafe_code = forbid` a u souborů, které se mění, by stejně hrozil SIGBUS. Soubory s nulovou hlášenou velikostí (`/proc`, `/sys`) se čtou celé do 16 MiB. Změna velikosti nebo času zahodí mezipaměť.
+- **Řádky** se nehledají v celém souboru: od pozice se dohledá začátek řádku zpět (nejvýš 64 KiB), řádky delší se lámou. Pohyb, `End` a skok na procenta jsou proto okamžité i u souborů o velikosti GB.
+- **Kódování:** vlastní tabulky 128 znaků pro 10 jednobajtových kódování, vygenerované z kodeků Pythonu (CP852 a CP437 v `encoding_rs` nejsou). Odhad: BOM → UTF-16 podle rozložení nul → binární (NUL nebo víc než 2 % řídicích znaků, otevře se v hex) → platné UTF-8 → skóre podle písmen a řídicích znaků pro kandidáty.
+- **Hledání:** vzor se převede na varianty bajtů pro každý znak (velká a malá písmena v daném kódování), kandidáti přes `memchr`, okna po 1 MiB s přesahem pro hranice slov. Běží po časových dílech (15 ms na snímek) v hlavním vlákně, takže nepotřebuje zámky. 2 GB projde zhruba za čtvrt sekundy.
+- **Tail:** jednou za 500 ms se zkontroluje velikost a čas souboru. Když je vidět konec, pohled jde za ním.
+- **Postranní panely** (`app/sides.rs`): druhý panel může být místo souborů rychlý náhled, info nebo strom. Náhled adresáře spočítá velikost ve vlákně, info se obnovuje po 2 s (`fs4::statvfs`, `/proc/self/mountinfo`, `/proc/meminfo`). Strom načítá větve líně, souborový panel vedle jde za kurzorem a cíl kopie je adresář vybraný ve stromu.
+- **Zatím chybí:** výběr a kopírování textu z prohlížeče, regulární výrazy v hledání, víc oken prohlížeče najednou (FAR `Ctrl+F6`), info o paměti na Windows a macOS.
 
 Z fáze 2 zbývá jen to, co terminál neumí: KeyBar podle držených modifikátorů a drag & drop přijdou s GPU frontendem.
 

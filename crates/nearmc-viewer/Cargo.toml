@@ -1,0 +1,22 @@
+[package]
+name = "nearmc-viewer"
+description = "nearmc viewer: text and hex view of files of any size, encodings, search, quick view"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+nearmc-core.workspace = true
+nearmc-ui.workspace = true
+
+memchr.workspace = true
+ratatui-core.workspace = true
+unicode-width.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

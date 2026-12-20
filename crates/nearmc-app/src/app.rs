@@ -19,9 +19,16 @@ use nearmc_ui::{Buffer, Check, Form, IconSet, LineStyle, PaletteKind, Rect, Text
 use nearmc_vfs::ops::{self, Answer, Conflict, Control, DeleteMode, ErrorChoice, Failure, Resolution};
 use nearmc_vfs::{DirWatcher, LocalFs, Vfs, mounts};
 
+use nearmc_viewer::Viewer;
+
 use crate::config::{Association, Config, PanelConfig};
 use crate::help;
 use crate::keys::{Key, KeyCode, Mouse, MouseKind};
+
+mod sides;
+mod viewer;
+
+use sides::{Side, SideKind};
 
 /// Wakes the frontend's event loop when background work has news.
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
@@ -94,6 +101,8 @@ enum InputPurpose {
     Filter(usize),
     /// Shift+F4: a new file for the editor.
     NewFile,
+    /// Alt+F8/F5 in the viewer.
+    ViewerGoto,
     /// The name for "rename" in a conflict.
     ConflictRename {
         id: u64,
@@ -120,6 +129,8 @@ enum ConfirmPurpose {
 }
 
 enum FormPurpose {
+    /// F7 in the viewer.
+    ViewerSearch,
     /// F5, F6, Shift+F5, Shift+F6.
     Transfer {
         sources: Vec<PathBuf>,
@@ -388,6 +399,8 @@ enum MenuPurpose {
     Icons,
     Views,
     Sorts,
+    /// F8 in the viewer.
+    Encodings,
 }
 
 enum Layer {
@@ -401,6 +414,8 @@ enum Layer {
         focus: usize,
     },
     Text(TextView),
+    /// The internal viewer, over the whole screen.
+    Viewer(Box<Viewer>),
 }
 
 enum Bg {
@@ -433,6 +448,12 @@ enum Bg {
     Done {
         id: u64,
         report: ops::Report,
+    },
+    /// The size of a directory in the quick view.
+    QuickSize {
+        side: usize,
+        path: PathBuf,
+        size: ops::TreeSize,
     },
 }
 
@@ -473,6 +494,11 @@ pub struct App {
     watcher: DirWatcher,
     /// Pending auto-refresh per panel: first and last change seen.
     changed: [Option<(Instant, Instant)>; 2],
+    /// What each side shows: files, or a quick view, info or tree about
+    /// the files on the other side.
+    sides: [Side; 2],
+    /// Texts searched for in the viewer (oldest first).
+    search_history: Vec<String>,
 }
 
 impl App {
@@ -534,6 +560,8 @@ impl App {
             associations,
             watcher,
             changed: [None, None],
+            sides: [Side::Files, Side::Files],
+            search_history: Vec::new(),
         };
         app.load(0, options.left, None);
         app.load(1, options.right, None);
@@ -639,6 +667,7 @@ impl App {
                 self.load_with(side, path, None, true);
             }
         }
+        changed |= self.poll_viewers();
         changed | self.show_due_jobs()
     }
 
@@ -647,7 +676,7 @@ impl App {
     pub fn next_refresh(&self) -> Option<Instant> {
         let refresh =
             self.changed.iter().flatten().map(|&(first, last)| (last + REFRESH_QUIET).min(first + REFRESH_MAX_DELAY));
-        refresh.chain(self.jobs.iter().filter_map(|j| j.show_at)).min()
+        refresh.chain(self.jobs.iter().filter_map(|j| j.show_at)).chain(self.viewer_due()).min()
     }
 
     /// A change on disk: refresh the panels showing that directory soon.
@@ -713,6 +742,7 @@ impl App {
             Bg::Conflict { id, conflict, reply } => self.conflict_form(id, conflict, reply),
             Bg::Failure { failure, reply } => self.failure_form(&failure, reply),
             Bg::Done { id, report } => self.finish_job(id, &report),
+            Bg::QuickSize { side, path, size } => self.on_quick_size(side, &path, size),
         }
     }
 
@@ -996,6 +1026,28 @@ impl App {
         let plain = !m.ctrl && !m.alt;
         let a = self.active;
         let cmd_empty = self.cmdline.is_empty();
+        let toggle = match key.code {
+            KeyCode::Char('q') if ctrl => Some(SideKind::QuickView),
+            KeyCode::Char('l') if ctrl => Some(SideKind::Info),
+            KeyCode::Char('t') if ctrl => Some(SideKind::Tree),
+            _ => None,
+        };
+        if let Some(kind) = toggle {
+            self.toggle_side(kind);
+            return None;
+        }
+        if !self.sides[a].is_files() {
+            if self.side_key(key) {
+                return None;
+            }
+            // A panel without files takes only keys that do not act on files.
+            let common = matches!(key.code, KeyCode::F(1 | 9 | 10 | 12) | KeyCode::Tab | KeyCode::BackTab) && plain
+                || key.code == KeyCode::Char('u') && ctrl
+                || matches!(key.code, KeyCode::F(1 | 2)) && alt;
+            if !common {
+                return None;
+            }
+        }
         match key.code {
             KeyCode::F(10) if plain && !shift => return self.quit(),
             KeyCode::F(12) if plain && !shift => self.jobs_menu(),
@@ -1004,6 +1056,7 @@ impl App {
             KeyCode::Tab | KeyCode::BackTab if !m.ctrl && !m.alt => self.active = 1 - a,
             KeyCode::Char('u') if ctrl => {
                 self.panels.swap(0, 1);
+                self.sides.swap(0, 1);
                 self.seq.swap(0, 1);
                 self.changed.swap(0, 1);
                 self.watcher.watch(0, &self.panels[0].path);
@@ -1050,6 +1103,7 @@ impl App {
                 self.panels[a].move_cursor(if key.code == KeyCode::Up { -1 } else { 1 });
             }
             KeyCode::F(3) if plain && !shift => return self.view_current(),
+            KeyCode::F(3) if alt && !shift => return self.view_external(),
             KeyCode::F(4) if plain && !shift => return self.edit_current(),
             KeyCode::F(4) if plain && shift => self.new_file_dialog(),
             KeyCode::F(5) if plain => self.transfer_form(ops::Mode::Copy, shift),
@@ -1193,6 +1247,7 @@ impl App {
             }
             Layer::Menu(..) => return self.menu_key(key),
             Layer::Form(..) => return self.form_key(key),
+            Layer::Viewer(_) => return self.viewer_key(key),
             Layer::Progress { id, focus } => {
                 let (id, focus) = (*id, *focus);
                 self.progress_key(key, id, focus);
@@ -1347,23 +1402,33 @@ impl App {
 
     /// Handles a mouse event.
     pub fn handle_mouse(&mut self, mouse: Mouse) -> Outcome {
+        if matches!(self.layers.last(), Some(Layer::Viewer(_))) {
+            return match mouse.kind {
+                MouseKind::ScrollUp | MouseKind::ScrollDown => {
+                    self.viewer_scroll(mouse.kind == MouseKind::ScrollUp);
+                    Outcome::redraw()
+                }
+                MouseKind::Left | MouseKind::Right => self.key_bar_click(mouse).unwrap_or_default(),
+            };
+        }
         if !self.layers.is_empty() {
             return Outcome::default();
         }
         self.quick = None;
         match mouse.kind {
             MouseKind::Left | MouseKind::Right => {
-                if mouse.y == self.key_bar_y
-                    && let Some(i) = self.key_bar.iter().position(|&(x, w)| mouse.x >= x && mouse.x < x + w)
-                {
-                    let n = u8::try_from(i + 1).unwrap_or(1);
-                    return self.handle_key(Key::plain(KeyCode::F(n)));
+                if let Some(outcome) = self.key_bar_click(mouse) {
+                    return outcome;
                 }
                 for side in 0..2 {
                     if !self.geometry[side].area.contains((mouse.x, mouse.y).into()) {
                         continue;
                     }
                     self.active = side;
+                    if !self.sides[side].is_files() {
+                        self.side_click(side, mouse.y);
+                        return Outcome::redraw();
+                    }
                     if let Some(index) = self.geometry[side].hit(&self.panels[side], mouse.x, mouse.y) {
                         let double = self.last_click.is_some_and(|(at, s, i)| {
                             s == side && i == index && at.elapsed() < Duration::from_millis(400)
@@ -1387,13 +1452,25 @@ impl App {
                 let delta = if mouse.kind == MouseKind::ScrollUp { -3 } else { 3 };
                 for side in 0..2 {
                     if self.geometry[side].area.contains((mouse.x, mouse.y).into()) {
-                        self.panels[side].move_cursor(delta);
+                        if !self.side_scroll(side, delta < 0) {
+                            self.panels[side].move_cursor(delta);
+                        }
                         return Outcome::redraw();
                     }
                 }
                 Outcome::default()
             }
         }
+    }
+
+    /// A click on the key bar presses its key.
+    fn key_bar_click(&mut self, mouse: Mouse) -> Option<Outcome> {
+        if mouse.y != self.key_bar_y {
+            return None;
+        }
+        let i = self.key_bar.iter().position(|&(x, w)| mouse.x >= x && mouse.x < x + w)?;
+        let n = u8::try_from(i + 1).unwrap_or(1);
+        Some(self.handle_key(Key::plain(KeyCode::F(n))))
     }
 
     // ---- navigation ------------------------------------------------------
@@ -1542,7 +1619,19 @@ impl App {
             self.measure_dirs();
             return None;
         }
-        self.associated(entry, Action::View).or_else(|| Some(Request::View(panel.path.join(&entry.name))))
+        if let Some(request) = self.associated(entry, Action::View) {
+            return Some(request);
+        }
+        let path = panel.path.join(&entry.name);
+        self.open_viewer(&path);
+        None
+    }
+
+    /// Alt+F3: the external viewer (`$PAGER`).
+    fn view_external(&self) -> Option<Request> {
+        let panel = &self.panels[self.active];
+        let entry = panel.current().filter(|e| !e.is_dir_like())?;
+        Some(Request::View(panel.path.join(&entry.name)))
     }
 
     fn edit_current(&mut self) -> Option<Request> {
@@ -1604,7 +1693,7 @@ impl App {
             (vec![panel.path.join(&entry.name)], format!("„{}“", entry.display), entry.display.clone())
         } else {
             let (sources, what) = self.targets();
-            let mut target = self.panels[1 - side].path.to_string_lossy().into_owned();
+            let mut target = self.other_path(side).to_string_lossy().into_owned();
             if !target.ends_with('/') {
                 target.push('/');
             }
@@ -1653,7 +1742,7 @@ impl App {
         let side = self.active;
         let (sources, what) = self.targets();
         let [first, ..] = sources.as_slice() else { return };
-        let mut target = self.panels[1 - side].path.to_string_lossy().into_owned();
+        let mut target = self.other_path(side).to_string_lossy().into_owned();
         if !target.ends_with('/') {
             target.push('/');
         }
@@ -1810,6 +1899,7 @@ impl App {
     /// A form was closed: `button` pressed, or `None` (Esc).
     fn on_form(&mut self, form: &Form, purpose: FormPurpose, button: Option<usize>) -> Option<Request> {
         match purpose {
+            FormPurpose::ViewerSearch if button == Some(0) => self.on_search_form(form),
             FormPurpose::Transfer { sources, mode, side, title } if button == Some(0) => {
                 self.start_transfer(form, sources, mode, side, title);
             }
@@ -1828,7 +1918,10 @@ impl App {
             FormPurpose::Attributes { paths, side, initial } if button == Some(0) => {
                 self.start_chmod(form, paths, side, &initial);
             }
-            FormPurpose::Transfer { .. } | FormPurpose::Link { .. } | FormPurpose::Attributes { .. } => {}
+            FormPurpose::Transfer { .. }
+            | FormPurpose::Link { .. }
+            | FormPurpose::Attributes { .. }
+            | FormPurpose::ViewerSearch => {}
         }
         None
     }
@@ -2042,6 +2135,10 @@ impl App {
                 self.panels[side].set_filter(text);
                 return None;
             }
+            InputPurpose::ViewerGoto => {
+                self.on_goto(text);
+                return None;
+            }
             InputPurpose::ConflictRename { id, conflict, reply } => {
                 let name = text.trim();
                 if name.is_empty() || name.contains('/') {
@@ -2080,7 +2177,7 @@ impl App {
             InputPurpose::Select(select) => {
                 self.panels[a].select_mask(text.trim(), select, false);
             }
-            InputPurpose::Filter(_) | InputPurpose::ConflictRename { .. } => {}
+            InputPurpose::Filter(_) | InputPurpose::ConflictRename { .. } | InputPurpose::ViewerGoto => {}
         }
         None
     }
@@ -2323,6 +2420,7 @@ impl App {
                 }
             }
             MenuPurpose::Views => self.set_view(a, index),
+            MenuPurpose::Encodings => self.on_encoding(index),
             MenuPurpose::Sorts => {
                 if let Some(key) = SortKey::ALL.get(index) {
                     self.panels[a].set_sort(*key);
@@ -2336,7 +2434,9 @@ impl App {
 
     /// `user@host:path$ `, with the path shortened to leave room for typing.
     fn prompt(&self, width: u16) -> String {
-        let path = panel_ui::display_path(&self.panels[self.active].path, self.home.as_deref());
+        // A panel without files works with the file panel beside it.
+        let side = if self.sides[self.active].is_files() { self.active } else { 1 - self.active };
+        let path = panel_ui::display_path(&self.panels[side].path, self.home.as_deref());
         let room = usize::from(width / 2).saturating_sub(draw::width(&self.user_host) + 3).max(8);
         format!("{}:{}$ ", self.user_host, draw::fit_left(&path, room, '…'))
     }
@@ -2350,6 +2450,10 @@ impl App {
             draw::text(buf, area.x, area.y, "Okno je příliš malé", area.width, Theme::style(c.cmd_fg, c.screen_bg));
             return None;
         }
+        if let Some(index) = self.render_viewer(area, buf, &theme) {
+            return self.render_layers(index + 1, area, buf, &theme, None);
+        }
+        self.sync_sides();
         let panels_h = area.height - 2;
         let left_w = area.width / 2;
         let rects = [
@@ -2358,6 +2462,9 @@ impl App {
         ];
         let home = self.home.clone();
         for side in 0..2 {
+            if self.render_side(side, buf, rects[side], &theme) {
+                continue;
+            }
             let active = side == self.active;
             let view = self.panels[side].view.min(self.views.len().saturating_sub(1));
             self.geometry[side] = panel_ui::render(
@@ -2379,7 +2486,20 @@ impl App {
             cursor = Some(panel_ui::quick_search(buf, rects[self.active], pattern, &theme));
         }
         self.background_jobs(buf, cmd_area, &theme);
-        for layer in &mut self.layers {
+        self.render_layers(0, area, buf, &theme, cursor)
+    }
+
+    /// Draws the layers from `first` up; returns the text cursor.
+    fn render_layers(
+        &mut self,
+        first: usize,
+        area: Rect,
+        buf: &mut Buffer,
+        theme: &Theme,
+        mut cursor: Option<(u16, u16)>,
+    ) -> Option<(u16, u16)> {
+        let theme = theme.clone();
+        for layer in self.layers.iter_mut().skip(first) {
             cursor = match layer {
                 Layer::Input(dialog, _) => Some(dialog.render(buf, area, &theme)),
                 Layer::Form(form, _) => form.render(buf, area, &theme),
@@ -2401,6 +2521,8 @@ impl App {
                     view.render(buf, area, &theme);
                     None
                 }
+                // Drawn first, by `render`.
+                Layer::Viewer(_) => None,
             };
         }
         cursor
@@ -2644,12 +2766,107 @@ edit = "vim %s -- %d"
             press(&mut app, KeyCode::F(4), Mods::NONE).request,
             shell(format!("vim notes.txt readme.md -- {d}"))
         );
-        // No rule for viewing .txt: the built-in way.
+        // No rule for viewing .txt: the built-in viewer; Alt+F3 the external one.
         focus(&mut app, "notes.txt");
+        assert_eq!(press(&mut app, KeyCode::F(3), Mods::NONE).request, None);
+        assert!(screen(&mut app).contains("hello"));
+        press(&mut app, KeyCode::Esc, Mods::NONE);
         assert_eq!(
-            press(&mut app, KeyCode::F(3), Mods::NONE).request,
+            press(&mut app, KeyCode::F(3), Mods::ALT).request,
             Some(Request::View(dir.path().join("notes.txt")))
         );
+    }
+
+    /// Runs the viewer's search to its end.
+    fn finish_search(app: &mut App) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.layers.iter().any(|l| matches!(l, Layer::Viewer(v) if v.searching())) && Instant::now() < deadline {
+            app.poll();
+        }
+    }
+
+    #[test]
+    fn the_viewer_searches_jumps_and_hands_over_to_the_editor() {
+        let dir = tempfile::tempdir().unwrap();
+        let text: String = (1..=300).map(|i| format!("řádek číslo {i}\n")).collect::<Vec<_>>().concat();
+        std::fs::write(dir.path().join("dlouhý.txt"), text).unwrap();
+        let mut app = app_in(dir.path());
+        focus(&mut app, "dlouhý.txt");
+        press(&mut app, KeyCode::F(3), Mods::NONE);
+        let shown = screen(&mut app);
+        assert!(shown.contains("řádek číslo 1\n") || shown.contains("řádek číslo 1 "), "{shown}");
+        assert!(shown.contains("Nezal."));
+        // F7: search; the found line comes onto the screen.
+        press(&mut app, KeyCode::F(7), Mods::NONE);
+        type_text(&mut app, "ČÍSLO 250");
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        finish_search(&mut app);
+        assert!(screen(&mut app).contains("řádek číslo 250"));
+        // Nothing found: a message.
+        press(&mut app, KeyCode::F(7), Mods::NONE);
+        press(&mut app, KeyCode::Char('y'), Mods::CTRL);
+        type_text(&mut app, "nic takového");
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        finish_search(&mut app);
+        assert!(screen(&mut app).contains("nenalezeno"));
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        // Go to the start, then to 50 %.
+        press(&mut app, KeyCode::Home, Mods::NONE);
+        assert!(screen(&mut app).contains("řádek číslo 1\n") || screen(&mut app).contains("řádek číslo 1 "));
+        press(&mut app, KeyCode::F(5), Mods::NONE);
+        type_text(&mut app, "50%");
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        assert!(!screen(&mut app).contains("řádek číslo 2 "));
+        // Hex mode and an encoding from the menu.
+        press(&mut app, KeyCode::F(4), Mods::NONE);
+        assert!(screen(&mut app).contains("Text"));
+        press(&mut app, KeyCode::F(8), Mods::NONE);
+        assert!(screen(&mut app).contains("Windows-1250"));
+        press(&mut app, KeyCode::Esc, Mods::NONE);
+        // F6: the editor takes over.
+        let request = press(&mut app, KeyCode::F(6), Mods::NONE).request;
+        assert_eq!(request, Some(Request::Edit(dir.path().join("dlouhý.txt"))));
+        assert!(!app.layers.iter().any(|l| matches!(l, Layer::Viewer(_))));
+    }
+
+    #[test]
+    fn quick_view_info_and_tree_panels() {
+        let dir = fixture();
+        std::fs::write(dir.path().join("alpha").join("inside.txt"), b"12345").unwrap();
+        let mut app = app_in(dir.path());
+        // Ctrl+Q: the right panel shows the file under the cursor on the left.
+        focus(&mut app, "notes.txt");
+        press(&mut app, KeyCode::Char('q'), Mods::CTRL);
+        let shown = screen(&mut app);
+        assert!(shown.contains("Náhled: notes.txt") && shown.contains("hello"), "{shown}");
+        // A directory: its size, counted in the background.
+        focus(&mut app, "alpha");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !screen(&mut app).contains("Souborů") && Instant::now() < deadline {
+            app.poll();
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(screen(&mut app).contains("Souborů"));
+        press(&mut app, KeyCode::Char('q'), Mods::CTRL);
+        assert!(app.sides[1].is_files());
+        // Ctrl+L: disk and folder info.
+        press(&mut app, KeyCode::Char('l'), Mods::CTRL);
+        let shown = screen(&mut app);
+        assert!(shown.contains("Informace") && shown.contains("Celkem") && shown.contains("Složek"), "{shown}");
+        // Ctrl+T replaces it with the tree; moving in it moves the file panel.
+        press(&mut app, KeyCode::Char('t'), Mods::CTRL);
+        assert!(screen(&mut app).contains("Strom"));
+        press(&mut app, KeyCode::Tab, Mods::NONE);
+        assert_eq!(app.active, 1);
+        press(&mut app, KeyCode::Right, Mods::NONE);
+        press(&mut app, KeyCode::Right, Mods::NONE);
+        assert!(wait_until(&mut app, |app| app.panels[0].path == dir.path().join("alpha")));
+        // F5 from the file panel aims at the directory selected in the tree.
+        assert_eq!(app.other_path(0), dir.path().join("alpha"));
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        assert_eq!(app.active, 0);
+        press(&mut app, KeyCode::Char('t'), Mods::CTRL);
+        assert!(app.sides[1].is_files());
     }
 
     #[test]

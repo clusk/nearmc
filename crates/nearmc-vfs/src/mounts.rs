@@ -26,23 +26,46 @@ pub fn list() -> Vec<Mount> {
 /// point that is a prefix of it).
 #[must_use]
 pub fn fs_type_of(path: &Path) -> Option<String> {
-    let text = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
-    fs_type_in(&text, path)
+    mount_of(path).map(|m| m.fs_type)
 }
 
+/// The mount that holds `path`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MountOf {
+    pub path: PathBuf,
+    pub fs_type: String,
+    /// What is mounted: a device, a share, …
+    pub source: String,
+}
+
+/// The mount that holds `path` (the longest mount point that is a prefix
+/// of it); Linux only.
+#[must_use]
+pub fn mount_of(path: &Path) -> Option<MountOf> {
+    let text = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
+    mount_in(&text, path)
+}
+
+#[cfg(test)]
 fn fs_type_in(text: &str, path: &Path) -> Option<String> {
-    let mut best: Option<(usize, String)> = None;
+    mount_in(text, path).map(|m| m.fs_type)
+}
+
+fn mount_in(text: &str, path: &Path) -> Option<MountOf> {
+    let mut best: Option<(usize, MountOf)> = None;
     for line in text.lines() {
         let Some(mount_point) = line.split(' ').nth(4) else { continue };
-        let Some(fs_type) = line.split(" - ").nth(1).and_then(|rest| rest.split(' ').next()) else { continue };
+        let mut tail = line.split(" - ").nth(1).unwrap_or("").split(' ');
+        let (Some(fs_type), source) = (tail.next(), tail.next().unwrap_or("")) else { continue };
         let mount_point = PathBuf::from(unescape(mount_point));
         let depth = mount_point.components().count();
         // Later lines win on equal depth: they are mounted over earlier ones.
         if path.starts_with(&mount_point) && best.as_ref().is_none_or(|(d, _)| depth >= *d) {
-            best = Some((depth, fs_type.to_string()));
+            let found = MountOf { path: mount_point, fs_type: fs_type.to_string(), source: unescape(source) };
+            best = Some((depth, found));
         }
     }
-    best.map(|(_, fs_type)| fs_type)
+    best.map(|(_, mount)| mount)
 }
 
 /// File systems where inotify misses changes made elsewhere: network
@@ -121,5 +144,7 @@ mod tests {
         assert_eq!(fs_type_in(text, Path::new("/home/user")).as_deref(), Some("ext4"));
         assert_eq!(fs_type_in(text, Path::new("/mnt/my disk/x")).as_deref(), Some("drvfs"));
         assert!(needs_polling("9p") && needs_polling("fuse.sshfs") && !needs_polling("ext4"));
+        let mount = mount_in(text, Path::new("/mnt/my disk/x"));
+        assert_eq!(mount.map(|m| (m.path, m.source)), Some((PathBuf::from("/mnt/my disk"), "D:\\".to_string())));
     }
 }
