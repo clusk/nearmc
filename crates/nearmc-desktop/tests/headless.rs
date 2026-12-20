@@ -1,0 +1,118 @@
+//! Draws the app into a texture (a GPU, or a software adapter where there
+//! is none) and checks the pixels. Skipped where no adapter exists at all.
+//! With `NEARMC_SHOT=file.png` the frame is also saved as a picture.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::many_single_char_names, reason = "test")]
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use nearmc_app::{App, Buffer, Options, Rect};
+use nearmc_desktop::gpu::Gpu;
+use nearmc_desktop::{FontConfig, Frame, GridRenderer};
+
+fn settle(app: &mut App) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.busy() && Instant::now() < deadline {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    app.poll();
+}
+
+fn save_png(path: &Path, width: u32, height: u32, rgba: &[u8]) {
+    let file = std::fs::File::create(path).unwrap();
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.write_header().unwrap().write_image_data(rgba).unwrap();
+}
+
+#[test]
+fn draws_the_panels() {
+    let Some(gpu) = Gpu::new(Gpu::instance(), None) else {
+        eprintln!("no adapter, skipped");
+        return;
+    };
+    eprintln!("adapter: {:?}", gpu.adapter.get_info().name);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("alpha")).unwrap();
+    std::fs::write(dir.path().join("notes.txt"), "hello").unwrap();
+    let options =
+        Options { left: dir.path().to_path_buf(), right: dir.path().to_path_buf(), config_path: None, waker: None };
+    let mut app = App::new(options);
+    settle(&mut app);
+
+    let mut renderer =
+        GridRenderer::new(&gpu.device, nearmc_desktop::gpu::OFFSCREEN_FORMAT, FontConfig::default(), 1.0);
+    let m = renderer.metrics();
+    let (cols, rows) = (100u16, 30u16);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let target = ((f32::from(cols) * m.width) as u32, (f32::from(rows) * m.height) as u32);
+    assert_eq!(renderer.grid(target), (cols, rows));
+    let mut buffer = Buffer::empty(Rect::new(0, 0, cols, rows));
+    let cursor = app.render(buffer.area, &mut buffer);
+    let pixels = gpu.render_offscreen(&mut renderer, &Frame { buffer: &buffer, cursor, target });
+    if let Some(path) = std::env::var_os("NEARMC_SHOT") {
+        save_png(Path::new(&path), target.0, target.1, &pixels);
+    }
+    let pixel = |x: u32, y: u32| {
+        let i = ((y * target.0 + x) * 4) as usize;
+        [pixels[i], pixels[i + 1], pixels[i + 2]]
+    };
+    // Each cell's background is the buffer's color.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let center =
+        |cx: u16, cy: u16| (((f32::from(cx) + 0.5) * m.width) as u32, ((f32::from(cy) + 0.5) * m.height) as u32);
+    for (cx, cy) in [(20, 10), (70, 15)] {
+        let cell = &buffer[(cx, cy)];
+        assert_eq!(cell.symbol(), " ");
+        let ratatui_core::style::Color::Rgb(r, g, b) = cell.bg else { panic!("{:?}", cell.bg) };
+        let (x, y) = center(cx, cy);
+        assert_eq!(pixel(x, y), [r, g, b], "cell {cx},{cy}");
+    }
+    // Text shows: the cell with "a" of "alpha" has pixels of its color.
+    let row = (0..rows).find(|y| (0..cols).any(|x| buffer[(x, *y)].symbol() == "a")).unwrap();
+    let col = (0..cols).find(|x| buffer[(*x, row)].symbol() == "a").unwrap();
+    let ratatui_core::style::Color::Rgb(r, g, b) = buffer[(col, row)].fg else { panic!() };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let (x0, y0) = ((f32::from(col) * m.width) as u32, (f32::from(row) * m.height) as u32);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let inked =
+        (0..m.height as u32).flat_map(|dy| (0..m.width as u32).map(move |dx| (x0 + dx, y0 + dy))).any(|(x, y)| {
+            let p = pixel(x, y);
+            p[0].abs_diff(r) < 40 && p[1].abs_diff(g) < 40 && p[2].abs_diff(b) < 40
+        });
+    assert!(inked, "the letter is drawn");
+    // Frame lines are continuous: no gaps between the cells of a line.
+    // The longest run of `─` cells on the screen (titles cut the borders).
+    let (mut border_row, mut start, mut end) = (0u16, 0u16, 0u16);
+    for y in 0..rows {
+        let mut run = None::<u16>;
+        for x in 0..cols {
+            if buffer[(x, y)].symbol() == "─" {
+                let from = *run.get_or_insert(x);
+                if x - from > end - start {
+                    (border_row, start, end) = (y, from, x);
+                }
+            } else {
+                run = None;
+            }
+        }
+    }
+    assert!(end > start + 3, "{start}..{end}");
+    let ratatui_core::style::Color::Rgb(r, g, b) = buffer[(start, border_row)].fg else { panic!() };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let top = (f32::from(border_row) * m.height) as u32;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let line_y = (top..top + m.height as u32).find(|dy| {
+        let p = pixel(((f32::from(start) + 0.5) * m.width) as u32, *dy);
+        p[0].abs_diff(r) < 8 && p[1].abs_diff(g) < 8 && p[2].abs_diff(b) < 8
+    });
+    let line_y = line_y.expect("the line is drawn");
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let gaps = ((f32::from(start) * m.width) as u32..(f32::from(end + 1) * m.width) as u32).filter(|x| {
+        let p = pixel(*x, line_y);
+        !(p[0].abs_diff(r) < 8 && p[1].abs_diff(g) < 8 && p[2].abs_diff(b) < 8)
+    });
+    assert_eq!(gaps.count(), 0, "no gaps between the cells of a line");
+}

@@ -676,7 +676,8 @@ impl App {
             target_history: state.targets,
             link_kind: 0,
             waker: options.waker,
-            home: std::env::var_os("HOME").map(PathBuf::from),
+            // Windows has `%USERPROFILE%`; `HOME` only where a Unix shell set it.
+            home: std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from),
             user_host: user_host(),
             geometry: [Geometry::default(), Geometry::default()],
             key_bar: Vec::new(),
@@ -2781,8 +2782,16 @@ impl App {
             items.push(MenuItem::new(t!("~   Domovský adresář", "~   Home folder"), home.to_string_lossy()));
             paths.push(home.clone());
         }
-        items.push(MenuItem::new(t!("/   Kořen", "/   Root"), "/"));
-        paths.push(PathBuf::from("/"));
+        // Windows has drives instead of one root.
+        if !cfg!(windows) {
+            items.push(MenuItem::new(t!("/   Kořen", "/   Root"), "/"));
+            paths.push(PathBuf::from("/"));
+        }
+        for drive in mounts::drives() {
+            let letter = drive.to_string_lossy().chars().next().unwrap_or('?');
+            items.push(MenuItem::new(format!("{letter}:  {}", t!("Disk", "Drive")), drive.to_string_lossy()));
+            paths.push(drive);
+        }
         for mount in mounts::list() {
             let path_text = mount.path.to_string_lossy().into_owned();
             // WSL mounts Windows drives as /mnt/c, /mnt/d, …

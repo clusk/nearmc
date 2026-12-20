@@ -539,6 +539,14 @@ Fáze 8 je hotová.
 - Renderer zkopírovaný z uwterm (wgpu, glyph atlas, instancované quady), winit okno na Linuxu, Windows a macOS.
 - Vektorové rámečky, plynulé scrollování, HiDPI, úplné klávesové události (držené modifikátory pro KeyBar).
 
+**Stav:**
+- [x] Crate `nearmc-desktop`: atlas a fonty z uwterm. Renderer je jednodušší a každý snímek se staví z mřížky buněk aplikace (stejný `Buffer` jako v terminálu).
+- [x] Rámečky a bloky (`─│┌╔╭█▀…`) se kreslí přesně na velikost buňky a navazují bez mezer v každém písmu.
+- [x] winit okno: klávesy podle fyzických kláves (Ctrl+číslice na české klávesnici, Ctrl+písmeno na azbuce), myš, kolečko, HiDPI, probouzení z vláken na pozadí.
+- [x] Testy bez okna: vykreslení do textury a kontrola pixelů (Linux llvmpipe, Windows DX12).
+- [ ] Externí programy v okně (shell `Ctrl+O`, příkazy, externí editor a prohlížeč): zatím jen hláška.
+- [ ] Plynulé scrollování, držené modifikátory pro KeyBar, nastavení písma, binárky v Releases.
+
 ### Fáze 10: Editor a pluginy
 - Interní editor (`ropey`): undo/redo, bloky, hledání a nahrazení, kódování, konce řádků, klávesy podle FAR editoru. Volitelně zvýraznění syntaxe.
 - **Pluginy, krok 1: v Rustu, zakompilované** (crate `nearmc-plugins`):

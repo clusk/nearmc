@@ -22,6 +22,16 @@ pub fn list() -> Vec<Mount> {
     std::fs::read_to_string("/proc/self/mountinfo").map_or_else(|_| Vec::new(), |s| parse_mountinfo(&s))
 }
 
+/// Windows drives (`C:\\`, `D:\\`, …) that exist now; empty elsewhere.
+/// A and B (floppies) are left out: asking about them can hang.
+#[must_use]
+pub fn drives() -> Vec<PathBuf> {
+    if !cfg!(windows) {
+        return Vec::new();
+    }
+    ('C'..='Z').map(|letter| PathBuf::from(format!("{letter}:\\"))).filter(|root| root.exists()).collect()
+}
+
 /// File system type of the mount that holds `path` (the longest mount
 /// point that is a prefix of it).
 #[must_use]

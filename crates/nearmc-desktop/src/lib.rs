@@ -1,0 +1,14 @@
+//! nearmc in its own window: the app's cell grid drawn with wgpu (glyph
+//! atlas, instanced quads, box drawing at the cell size), input from winit.
+//! The renderer is taken from uwterm and simplified.
+
+pub mod atlas;
+pub mod boxes;
+pub mod font;
+pub mod gpu;
+pub mod input;
+pub mod renderer;
+
+pub use font::{CellMetrics, FontConfig};
+pub use renderer::{Frame, GridRenderer};
+pub use wgpu;

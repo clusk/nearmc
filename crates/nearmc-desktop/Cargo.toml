@@ -1,0 +1,33 @@
+[package]
+name = "nearmc-desktop"
+description = "nearmc in its own window: wgpu grid renderer, winit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "nearmc-desktop"
+path = "src/main.rs"
+
+[dependencies]
+nearmc-app.workspace = true
+nearmc-core.workspace = true
+ratatui-core.workspace = true
+
+anyhow.workspace = true
+bytemuck = { version = "1", features = ["derive"] }
+cosmic-text = "0.15"
+etagere = "0.2"
+pollster = "0.4"
+wgpu = "27"
+winit = "0.30"
+
+[dev-dependencies]
+tempfile.workspace = true
+png = "0.18"
+ratatui-core.workspace = true
+
+[lints]
+workspace = true
