@@ -1,346 +1,354 @@
-# Změny
+# Changelog
 
-Formát vychází z [Keep a Changelog](https://keepachangelog.com/cs/1.1.0/),
-verze se řídí [sémantickým verzováním](https://semver.org/lang/cs/).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Nevydáno]
+## [Unreleased]
 
 ## [0.10.0] – 2026-12-20
 
-Fáze 9: okno `nearmc-desktop` kreslené přes GPU.
+Phase 9: the GPU-drawn `nearmc-desktop` window.
 
-### Přidáno
-- **Okno `nearmc-desktop`** pro Linux, Windows a macOS (wgpu a winit).
-  Panely, dialogy i klávesy jsou stejné jako v terminálu. Rámečky se kreslí
-  přesně na buňku v každém písmu. Klávesy se berou podle fyzických kláves,
-  takže `Ctrl+číslice` funguje i na české klávesnici. Funguje HiDPI. Archivy
-  ve vydání obsahují vedle `nearmc` i `nearmc-desktop`.
-- **Zabudovaný terminál** (`Ctrl+O`) nad trvalým shellem. Příkazy z panelů
-  běží v něm a po skončení se vrátí panely.
-- **PowerShell a cmd** na Windows, i v terminálové verzi.
-- **Výběr textu** myší (slovo dvojklikem, řádek trojklikem), kopírování
-  a vkládání do terminálu i do příkazové řádky. Programům, které chtějí myš,
-  jdou kliky jim.
-- **Volba shellu** v `F9` → Shell a v configu `shell`.
-- **Plynulé posouvání** seznamů a historie terminálu (`smooth_scroll`).
-- **Popisky spodní lišty podle drženého modifikátoru** (Alt, Ctrl, Shift).
-  Berou se z mapy kláves včetně změn v `[keys]`.
-- **Písmo okna** v `F9` → Písmo a Velikost písma, `Ctrl+=` a `Ctrl+-`,
-  v configu `[font]`.
-- Na Windows nabídka umístění ukazuje disky, domovský adresář je
-  `USERPROFILE` a okno začíná ve složce z minula.
+### Added
+- **The `nearmc-desktop` window** for Linux, Windows and macOS (wgpu and winit).
+  Panels, dialogs and keys are the same as in the terminal. Box-drawing lines
+  are drawn exactly to the cell in any font. Keys are read by physical key,
+  so `Ctrl+digit` works on a Czech keyboard too. HiDPI works. Release archives
+  contain `nearmc-desktop` alongside `nearmc`.
+- **Built-in terminal** (`Ctrl+O`) on top of the persistent shell. Commands
+  from the panels run in it, and the panels come back when they finish.
+- **PowerShell and cmd** as the persistent shell of the window on Windows.
+- **Text selection** with the mouse (a word by double-click, a line by
+  triple-click), copying and pasting in the terminal and the command line.
+  Programs that want the mouse get the clicks.
+- **Shell choice** in `F9` → Shell and in the config as `shell`.
+- **Smooth scrolling** of lists and the terminal history (`smooth_scroll`).
+- **Key bar labels follow the held modifier** (Alt, Ctrl, Shift).
+  They come from the key map, including changes in `[keys]`.
+- **Window font** in `F9` → Font and Font size, `Ctrl+=` and `Ctrl+-`,
+  in the config as `[font]`.
+- On Windows, the location menu shows drives, the home directory is
+  `USERPROFILE`, and the window starts in the folder from last time.
 
-### Opraveno
-- Spodní lišta ukazuje popisky podle skutečné mapy kláves, takže klávesa
-  uvolněná v `[keys]` už nemá popisek.
+### Fixed
+- The key bar shows labels from the actual key map, so a key unbound
+  in `[keys]` no longer has a label.
 
 ## [0.9.0] – 2026-12-20
 
-Fáze 8: nastavení, palety a jejich barvy, paměť mezi spuštěními, angličtina, profily kláves.
+Phase 8: settings, palettes and their colors, memory between runs, English, key profiles.
 
-### Přidáno
-- **Angličtina.** `F9` → „Jazyk · Language“: podle systému (`LANG`;
-  prázdné, `C` a `POSIX` znamenají češtinu), čeština, angličtina. Přeložené
-  je celé rozhraní včetně nápovědy, prohlížeče, chybových hlášek
-  a výchozího uživatelského menu. V configu `language = "auto" | "cs" | "en"`.
-- **Palety MC a Dracula**, celkem pět.
-- **Paměť mezi spuštěními** v `~/.config/nearmc/state.toml`: historie
-  příkazů, adresářů obou panelů a polí v dialozích, aktivní panel a adresář
-  pravého panelu (levý začíná tam, kde stojí shell).
+### Added
+- **English.** `F9` → “Jazyk · Language”: follow the system (`LANG`;
+  empty, `C` and `POSIX` mean Czech), Czech, English. The whole interface
+  is translated, including help, the viewer, error messages and the
+  default user menu. In the config as `language = "auto" | "cs" | "en"`.
+- **MC and Dracula palettes**, five in total.
+- **Memory between runs** in `~/.config/nearmc/state.toml`: history of
+  commands, of both panels' directories and of dialog fields, the active
+  panel and the right panel's directory (the left one starts where the shell is).
 
-- **Profily kláves FAR a MC** (`F9` → Klávesy, v configu `keymap`).
-  MC: `Ctrl+S` hledá, `F8` maže, dvouklávesové `Ctrl+X d/c/s/l/i/q/j/p`,
-  `Alt+?` hledání souborů, `Alt+O`/`Alt+I` druhý panel, `Alt+.` skryté.
-- **Úprava barev palety** v `F9` → Upravit barvy…: 44 rolí se vzorkem
-  a kódem `#rrggbb`, změna je vidět a uložená hned, zvlášť pro každou paletu
-  (`[colors.dark]`, `[colors.far_blue]`…). „Vrátit výchozí barvy“ změny zruší.
-- **Vlastní klávesy** v `[keys]`: `"Ctrl+T" = "find"`, `"Ctrl+X d" = "compare"`,
-  `"F8" = ""`. Chyby v nich se ukážou po spuštění. Platné klávesy jsou
-  na konci nápovědy `F1` a v nápovědách menu `F9`.
+- **FAR and MC key profiles** (`F9` → Keys, in the config as `keymap`).
+  MC: `Ctrl+S` searches, `F8` deletes, two-key `Ctrl+X d/c/s/l/i/q/j/p`,
+  `Alt+?` file search, `Alt+O`/`Alt+I` other panel, `Alt+.` hidden files.
+- **Editing palette colors** in `F9` → Edit colors…: 44 roles with a swatch
+  and a `#rrggbb` code; a change shows and is saved at once, separately for
+  each palette (`[colors.dark]`, `[colors.far_blue]`…). “Restore default colors” undoes the changes.
+- **Custom keys** in `[keys]`: `"Ctrl+T" = "find"`, `"Ctrl+X d" = "compare"`,
+  `"F8" = ""`. Errors in them are shown after startup. The keys in effect are
+  listed at the end of the `F1` help and in the `F9` menu hints.
 
-### Změněno
-- Nastavení z `F9` se ukládá hned po výběru, ne až při ukončení.
+### Changed
+- Settings from `F9` are saved right after a choice, not on exit.
 
 ## [0.8.0] – 2026-12-20
 
-Fáze 7, druhý krok: SFTP.
+Phase 7, step two: SFTP.
 
-### Přidáno
-- **Panel na SFTP serveru.** `Alt+F1`/`Alt+F2` nabízí servery
-  z `~/.ssh/config` (včetně `Include`) a „Nové připojení SFTP…“
-  (`[uživatel@]server[:port][/adresář]`). Funguje i `cd sftp://server/cesta`
-  a oblíbené adresáře na serveru. Cesty v panelu mají tvar
-  `sftp://server/cesta`, `..` v kořeni serveru vede zpět na disk.
-- Přihlášení jako u `ssh`: klíče z ssh-agenta, soubory klíčů (`IdentityFile`,
-  jinak `id_ed25519`, `id_ecdsa`, `id_rsa`, u zašifrovaného se zeptá na heslo),
-  heslo a keyboard-interactive. Heslo se píše do pole s tečkami.
-  `HostName`, `User`, `Port` a `ProxyJump` (i řetěz skoků) z configu platí.
-- **Klíč serveru** se ověří proti `~/.ssh/known_hosts` (i hashované
-  záznamy a `@revoked`). Neznámý se ukáže s otiskem SHA256 a po potvrzení
-  se zapíše; `Enter` sám nedůvěřuje. Změněný klíč spojení odmítne.
-- Na serveru: **`F5`/`F6` oběma směry** i mezi dvěma servery, celé
-  adresáře, symbolické odkazy, dotazy na existující soubory (i připojení
-  na konec), časy a práva. Přepsaný soubor se nahradí až po úplném přenosu.
-  Přesun v rámci serveru je přejmenování. **`Shift+F6`**, **`F7`** (i `a/b/c`),
-  **`F8`** (trvale, server nemá koš) a **`F3`** (stáhne do dočasného adresáře
-  a otevře v prohlížeči). Rychlý náhled ukáže poznámku místo obsahu.
-- Spojení zůstávají otevřená až do konce programu; spadlé se při dalším
-  vstupu naváže znovu. Příkazy z panelu na serveru běží v domovském adresáři.
-- Nový crate `nearmc-net` (russh s ring, russh-sftp), čistý Rust: bez `ssh`,
-  OpenSSL i CMake.
+### Added
+- **Panel on an SFTP server.** `Alt+F1`/`Alt+F2` offers servers
+  from `~/.ssh/config` (including `Include`) and “New SFTP connection…”
+  (`[user@]server[:port][/directory]`). `cd sftp://server/path` works too,
+  as do favorite directories on a server. Panel paths have the form
+  `sftp://server/path`; `..` at the server root leads back to the disk.
+- Login as with `ssh`: keys from ssh-agent, key files (`IdentityFile`,
+  otherwise `id_ed25519`, `id_ecdsa`, `id_rsa`; asks for the passphrase of an
+  encrypted one), password and keyboard-interactive. Passwords are typed into a
+  masked field. `HostName`, `User`, `Port` and `ProxyJump` (even a chain of
+  jumps) from the config apply.
+- **The server key** is checked against `~/.ssh/known_hosts` (hashed
+  entries and `@revoked` too). An unknown key is shown with its SHA256
+  fingerprint and written after confirmation; `Enter` alone does not trust it.
+  A changed key refuses the connection.
+- On a server: **`F5`/`F6` in both directions** and between two servers, whole
+  directories, symbolic links, prompts for existing files (including appending),
+  times and permissions. An overwritten file is replaced only after the full
+  transfer. A move within a server is a rename. **`Shift+F6`**, **`F7`** (also `a/b/c`),
+  **`F8`** (permanent, a server has no trash) and **`F3`** (downloads to a temporary
+  directory and opens in the viewer). Quick view shows a note instead of the content.
+- Connections stay open until the program ends; a dropped one is
+  re-established on the next visit. Commands from a panel on a server run in
+  the home directory.
+- New crate `nearmc-net` (russh with ring, russh-sftp), pure Rust: no `ssh`,
+  OpenSSL or CMake.
 
-### Opraveno
-- `F5`/`F6` na souboru archivu (např. `fotky.zip`) ho rozbalilo místo
-  zkopírování a při přesunu nechalo originál na místě. Teď se archiv
-  kopíruje a přesouvá jako každý jiný soubor (chyba z 0.7.0).
+### Fixed
+- `F5`/`F6` on an archive file (e.g. `photos.zip`) extracted it instead of
+  copying it, and a move left the original in place. Now an archive is
+  copied and moved like any other file (bug from 0.7.0).
 
 ## [0.7.0] – 2026-12-20
 
-Fáze 7, první krok: archivy jako adresáře, jejich vytváření a přidávání.
+Phase 7, step one: archives as directories, creating them and adding to them.
 
-### Přidáno
-- **Archivy jako adresáře:** `Enter` (nebo `Ctrl+PgDn`) na zip a tar,
-  i komprimovaném gzipem, xz, zstd nebo bzip2 (`.tar.gz`, `.tgz`,
-  `.tar.xz`, `.tar.zst`, `.tar.bz2`…, také `.jar` a `.apk`), otevře archiv
-  jako adresář. `..` vede zpět a kurzor zůstane na archivu. Seznam se čte
-  na pozadí jen jednou, nic se dopředu nerozbaluje a změněný archiv se
-  načte znovu sám. Funguje i `cd` do archivu z příkazové řádky.
-- Uvnitř archivu: velikosti, časy a práva členů, symbolické odkazy
-  (i na adresáře v archivu, dají se otevřít), adresáře bez vlastního záznamu
-  mají čas nejnovějšího obsahu.
-- **`F5` rozbalí** vybrané soubory a adresáře do druhého panelu s oknem
-  průběhu, pauzou a dotazy na existující soubory jako u kopírování.
-  Přepsaný soubor se nahradí až po úplném rozbalení. Ze zipu i taru se
-  obnoví časy a práva (bez setuid), symbolické a pevné odkazy.
-- **`F3`/`Enter` na souboru v archivu** ho rozbalí do dočasného adresáře
-  a otevře v prohlížeči pod jménem z archivu. Kopie se po skončení smažou.
-- Příkazy z panelu v archivu běží v adresáři s archivem.
-- **`Shift+F1` zabalí** vybrané soubory a adresáře do archivu vedle nich.
-  Formát se pozná z přípony (`.zip`, `.tar.gz`, `.tar.xz`, `.tar.zst`,
-  `.tar.bz2`, `.tar`), dialog nabídne název podle položky a naposledy
-  použitou příponu. Do existujícího archivu se přidává; na soubory stejného
-  jména se zeptá (přepsat, přeskočit, přepsat starší, přejmenovat na
-  `název (1).txt`).
-- **`F5` do panelu s archivem** přidá soubory přímo do adresáře v archivu.
-  Přesun (`F6`) do archivu ani jiné změny uvnitř archivu nejdou, nearmc
-  řekne proč.
-- Zachovají se časy, práva a symbolické odkazy. Archiv se zapisuje do
-  dočasného souboru vedle a původní nahradí až hotový, takže chyba ani
-  zrušení existující archiv nepoškodí. Zip si při přidávání nechá původní
-  komprimovaná data, tar se přepíše. Archivy otevře `tar`, `unzip`, `xz`
-  i `zstd`.
+### Added
+- **Archives as directories:** `Enter` (or `Ctrl+PgDn`) on zip and tar,
+  also compressed with gzip, xz, zstd or bzip2 (`.tar.gz`, `.tgz`,
+  `.tar.xz`, `.tar.zst`, `.tar.bz2`…, also `.jar` and `.apk`), opens the archive
+  as a directory. `..` leads back and the cursor stays on the archive. The listing
+  is read in the background only once, nothing is extracted ahead of time, and a
+  changed archive is reloaded automatically. `cd` into an archive from the command
+  line works too.
+- Inside an archive: member sizes, times and permissions, symbolic links
+  (also to directories in the archive, which can be opened); directories without
+  their own entry get the time of their newest content.
+- **`F5` extracts** selected files and directories to the other panel with a
+  progress window, pause and prompts for existing files, as with copying.
+  An overwritten file is replaced only after full extraction. Times and
+  permissions (without setuid), symbolic and hard links are restored from both
+  zip and tar.
+- **`F3`/`Enter` on a file in an archive** extracts it to a temporary directory
+  and opens it in the viewer under its name from the archive. The copies are
+  deleted afterwards.
+- Commands from a panel in an archive run in the directory containing the archive.
+- **`Shift+F1` packs** selected files and directories into an archive next to them.
+  The format is recognized from the extension (`.zip`, `.tar.gz`, `.tar.xz`, `.tar.zst`,
+  `.tar.bz2`, `.tar`); the dialog suggests a name based on the item and the last
+  used extension. An existing archive is added to; for files with the same
+  name it asks (overwrite, skip, overwrite older, rename to
+  `name (1).txt`).
+- **`F5` into a panel showing an archive** adds files straight into the directory
+  in the archive. Moving (`F6`) into an archive and other changes inside an archive
+  are not possible; nearmc says why.
+- Times, permissions and symbolic links are preserved. The archive is written to a
+  temporary file next to it and replaces the original only when finished, so neither
+  an error nor cancelling damages an existing archive. When adding, zip keeps the
+  original compressed data; tar is rewritten. The archives open with `tar`, `unzip`,
+  `xz` and `zstd`.
 
-### Opraveno
-- Testy na Windows čekaly v relativních cestách `/` místo `\`.
+### Fixed
+- Tests on Windows expected `/` instead of `\` in relative paths.
 
-### Bezpečnost
-- Názvy členů, které by vedly mimo cíl (`..`, absolutní cesty), se
-  vynechají. Rozbalování nepůjde přes symbolický odkaz, který se právě
-  rozbalil. Zašifrované soubory ze zipu se nerozbalí (zatím bez hesla).
-- Archivy čte jen kód v Rustu (žádné knihovny v C), takže se stejně
-  sestaví na Linuxu, Windows i macOS.
+### Security
+- Member names that would lead outside the target (`..`, absolute paths) are
+  skipped. Extraction never goes through a symbolic link that was just
+  extracted. Encrypted files in zip are not extracted (no password support yet).
+- Archives are read only by Rust code (no C libraries), so it builds the same
+  way on Linux, Windows and macOS.
 
 ## [0.6.0] – 2026-12-20
 
-Fáze 6: hledání souborů, porovnání adresářů a uživatelské menu.
+Phase 6: file search, directory comparison and the user menu.
 
-### Přidáno
-- **`Alt+F7` hledání souborů** (nový crate `nearmc-find`): masky (i více
-  a s vyloučením za `|`), text s rozlišením velikosti písmen, celými slovy,
-  regulárním výrazem nebo jako bajty v hex, v kódování automaticky podle
-  souboru, ve všech kódováních, nebo v UTF-8, Windows-1250 či UTF-16 LE.
-  Velikost od–do (`10K`, `5M`, `1,5 GB`), datum změny od–do (`1.12.2026`,
-  `2026-12-01 14:30`, `dnes`, `včera`, `7d`, `12h`), podadresáře, skryté
-  soubory, následování odkazů, hledání i adresářů a **`.gitignore`**
-  (v git repozitářích). Dialog si pamatuje volby a historii polí.
-- Prochází se souběžně (crate `ignore`), obsah se čte po 1MiB blocích
-  s překryvem, takže se najde i text na hranici bloků. `/proc`, `/sys`
-  a `/dev` se přeskakují, pokud hledání nezačíná v nich.
-- **Okno výsledků** se plní za chodu: cesta a nalezený řádek s číslem,
-  průběžně prohledaný adresář, počet souborů, přečtené bajty a čas.
-  `Enter` přejde na soubor, `F3` otevře prohlížeč na nálezu ve správném
-  kódování (`Shift+F7` hledá dál), `F4` editor, `N` nové hledání, `S` stop.
-- **Dočasný panel** (`P` ve výsledcích): nalezené soubory jako panel
-  s relativními cestami. Funguje v něm kopírování, mazání, výběr, rychlý
-  náhled i velikosti adresářů, `Ctrl+R` a změny na disku obnoví údaje,
-  `..` vede zpět do adresáře.
-- **Porovnání adresářů** (`F9`): vybere soubory, které druhý panel nemá,
-  a podle volby novější, jinak velké nebo s jiným obsahem (ten se porovná
-  na pozadí s oknem průběhu). Volitelně i chybějící adresáře.
-- **Uživatelské menu `F2`** z `menu.toml` vedle configu: klávesy, podmenu,
-  masky souborů, víceřádkové příkazy, makra `%f %p %d %n %s` a `%F %P %D
-  %N %S` pro druhý panel, dotazy `%{Otázka:výchozí}`. `F4` v menu soubor
-  otevře (a poprvé ho vytvoří s ukázkovými položkami).
-- `F9` nabízí hledání, porovnání a uživatelské menu.
+### Added
+- **`Alt+F7` file search** (new crate `nearmc-find`): masks (also several,
+  and with exclusions after `|`), text case-sensitive, whole words,
+  as a regular expression or as hex bytes, in the encoding detected per
+  file, in all encodings, or in UTF-8, Windows-1250 or UTF-16 LE.
+  Size from–to (`10K`, `5M`, `1.5 GB`), modification date from–to (`1.12.2026`,
+  `2026-12-01 14:30`, `today`, `yesterday`, `7d`, `12h`), subdirectories, hidden
+  files, following links, searching for directories too, and **`.gitignore`**
+  (in git repositories). The dialog remembers its options and field history.
+- Traversal runs in parallel (the `ignore` crate); content is read in 1MiB blocks
+  with overlap, so text across a block boundary is found too. `/proc`, `/sys`
+  and `/dev` are skipped unless the search starts in them.
+- **The results window** fills in as it goes: path and the matching line with its
+  number, the directory being searched, file count, bytes read and time.
+  `Enter` goes to the file, `F3` opens the viewer at the match in the right
+  encoding (`Shift+F7` finds the next), `F4` the editor, `N` new search, `S` stop.
+- **Temporary panel** (`P` in the results): the found files as a panel
+  with relative paths. Copying, deleting, selection, quick view and
+  directory sizes work in it; `Ctrl+R` and changes on disk refresh the data;
+  `..` leads back to the directory.
+- **Directory comparison** (`F9`): selects files the other panel lacks,
+  and, as chosen, newer ones, ones of a different size or with different content
+  (compared in the background with a progress window). Optionally missing
+  directories too.
+- **User menu `F2`** from `menu.toml` next to the config: hotkeys, submenus,
+  file masks, multi-line commands, macros `%f %p %d %n %s` and `%F %P %D
+  %N %S` for the other panel, prompts `%{Question:default}`. `F4` in the menu opens
+  the file (and creates it with sample entries the first time).
+- `F9` offers search, comparison and the user menu.
 
-### Změněno
-- Popisky ve formulářích mají horké klávesy, které přesunou kurzor do pole
-  za nimi; vstupní pole umí stát v řádku vedle jiných prvků.
-- Podmenu se kreslí kaskádovitě vpravo dole od nadřazeného menu.
+### Changed
+- Form labels have hotkeys that move the cursor to the field after them;
+  input fields can sit on a line next to other controls.
+- Submenus cascade to the lower right of their parent menu.
 
 ## [0.5.0] – 2026-12-20
 
-Fáze 5: prohlížeč, rychlý náhled, info panel a strom.
+Phase 5: viewer, quick view, info panel and tree.
 
-### Přidáno
-- **Vestavěný prohlížeč `F3`** (nový crate `nearmc-viewer`): soubory
-  libovolné velikosti se čtou po 64KiB blocích s mezipamětí, nikdy celé.
-  Soubory s nulovou hlášenou velikostí (`/proc`) se načtou do paměti.
-- Textový a **hex režim** (`F4`), zalamování po slovech (`F2`), vodorovný
-  posun, tabulátory, široké znaky a kombinující diakritika. Binární soubory
-  se otevřou rovnou v hex.
-- **Kódování** (`F8`): UTF-8, UTF-16 LE/BE, Windows-1250, ISO-8859-2, CP852,
+### Added
+- **Built-in viewer `F3`** (new crate `nearmc-viewer`): files of any size
+  are read in cached 64KiB blocks, never whole.
+  Files reporting zero size (`/proc`) are loaded into memory.
+- Text and **hex mode** (`F4`), word wrap (`F2`), horizontal
+  scrolling, tabs, wide characters and combining diacritics. Binary files
+  open directly in hex.
+- **Encodings** (`F8`): UTF-8, UTF-16 LE/BE, Windows-1250, ISO-8859-2, CP852,
   Windows-1252, ISO-8859-1, ISO-8859-15, Windows-1251, KOI8-R, CP866
-  a CP437. **Odhad kódování** podle BOM, rozložení nul (UTF-16), platnosti
-  UTF-8 a četnosti písmen.
-- **Hledání** (`F7`): text nebo bajty v hex zápisu, velikost písmen, celá
-  slova, pozpátku. `Shift+F7` a `Alt+F7` další a předchozí výskyt. Hledá se
-  po kouscích na pozadí s ukazatelem průběhu, `Esc` přeruší.
-- **Přejít na pozici** (`F5`, `Alt+F8`): `50%`, `0x1F00`, `1F00h`, `$1F00`
-  nebo desítkově.
-- **Sledování rostoucího souboru:** když je vidět konec, prohlížeč jde
-  za novými řádky jako `tail -f`.
-- `F6` v prohlížeči přepne do editoru, `F1` nápověda prohlížeče.
-- **`Ctrl+Q` rychlý náhled** v druhém panelu: soubor pod kurzorem
-  (procházení šipkami, `F2`, `F4`), u adresáře počet souborů a velikost
-  spočítané na pozadí.
-- **`Ctrl+L` info panel:** připojení, zařízení, systém souborů, velikost
-  a volné místo disku, paměť a swap, souhrn adresáře.
-- **`Ctrl+T` strom adresářů:** souborový panel vedle jde za vybraným
-  adresářem, `→`/`←` otevírají a zavírají větve, `Enter` přejde do panelu.
-  `F5`/`F6` a odkazy míří do adresáře vybraného ve stromu.
-- Myš v prohlížeči a v postranních panelech: kolečko posouvá, klik vybere
-  řádek stromu, lišta funkčních kláves reaguje na kliknutí.
+  and CP437. **Encoding detection** by BOM, distribution of zeros (UTF-16),
+  UTF-8 validity and letter frequency.
+- **Search** (`F7`): text or bytes in hex notation, case, whole
+  words, backwards. `Shift+F7` and `Alt+F7` next and previous match. The search
+  runs in chunks in the background with a progress indicator; `Esc` interrupts it.
+- **Go to position** (`F5`, `Alt+F8`): `50%`, `0x1F00`, `1F00h`, `$1F00`
+  or decimal.
+- **Following a growing file:** when the end is visible, the viewer follows
+  new lines like `tail -f`.
+- `F6` in the viewer switches to the editor, `F1` shows the viewer help.
+- **`Ctrl+Q` quick view** in the other panel: the file under the cursor
+  (browsing with arrows, `F2`, `F4`); for a directory, file count and size
+  computed in the background.
+- **`Ctrl+L` info panel:** mount point, device, file system, disk size
+  and free space, memory and swap, directory summary.
+- **`Ctrl+T` directory tree:** the file panel next to it follows the selected
+  directory, `→`/`←` expand and collapse branches, `Enter` goes to the panel.
+  `F5`/`F6` and links target the directory selected in the tree.
+- Mouse in the viewer and side panels: the wheel scrolls, a click selects a
+  tree row, the function key bar responds to clicks.
 
-### Změněno
-- `F3` otevírá soubory ve vestavěném prohlížeči. `$PAGER` je na `Alt+F3`
-  (asociace souborů pro `F3` platí dál).
+### Changed
+- `F3` opens files in the built-in viewer. `$PAGER` is on `Alt+F3`
+  (file associations for `F3` still apply).
 
 ## [0.4.1] – 2026-12-20
 
-Opravy pro macOS a Windows: testy v CI teď běží i tam.
+Fixes for macOS and Windows: CI tests now run there too.
 
-### Opraveno
-- macOS: panel po prvním příkazu nepřejde z `/var/…` na `/private/var/…`
-  (shell dostane cestu tak, jak ji zná panel).
-- macOS: kopie bez zachování atributů dostane vlastní čas. Klon
-  (`clonefile`) do ní dřív přenesl čas zdroje.
-- Windows: sloupec práv ukazuje `rw-r--r--`, u souborů jen pro čtení
-  `r--r--r--`, místo `rwxrwxrwx` u všeho.
-- CI: testy na Windows a macOS doběhnou všechny, i když některý selže.
+### Fixed
+- macOS: the panel no longer jumps from `/var/…` to `/private/var/…` after the
+  first command (the shell gets the path as the panel knows it).
+- macOS: a copy without preserved attributes gets its own time. The clone
+  (`clonefile`) used to carry over the source's time.
+- Windows: the permissions column shows `rw-r--r--`, and `r--r--r--` for
+  read-only files, instead of `rwxrwxrwx` for everything.
+- CI: tests on Windows and macOS all run to the end even if some fail.
 
 ## [0.4.0] – 2026-12-19
 
-Fáze 4: souborové operace.
+Phase 4: file operations.
 
-### Přidáno
-- **Dialogy ve stylu FARu:** vstupní pole s historií (`Ctrl+↓`), zaškrtávací
-  pole (i třístavová), přepínače, tlačítka, `Tab` mezi prvky,
-  zvýrazněná písmena jako horké klávesy.
-- **Okno průběhu:** aktuální soubor i celek, počty a velikosti, rychlost,
-  zbývající čas. Operaci jde pozastavit (`P`), poslat na pozadí (`N`)
-  a přerušit (`Esc`, mezitím čeká). Rychlé operace okno vůbec neukážou.
-- Operace na pozadí jsou vidět vpravo v příkazové řádce, `F12` je vrátí.
-  `F10` se při běžící operaci zeptá a operaci před koncem čistě přeruší.
-- **Kopírování a přesun (`F5`, `F6`)** s volbou, co dělat s existujícím
-  cílem: ptát se, přepsat, přeskočit, přepsat starší, přejmenovat, připojit.
-  Volby si dialog pamatuje, cíle mají historii. Lomítko na konci cíle
-  znamená „do adresáře“.
-- **Dotaz na existující cíl** s velikostmi a daty obou souborů a volbou
-  „Všem dalším“. Přejmenování nabídne volné jméno `název (2).přípona`.
-- **Dialog chyby:** Opakovat, Přeskočit, Přeskočit vše, Zrušit a podle
-  situace i náhradní řešení (koš nejde → smazat trvale).
-- Kopie zachová práva, vlastníka (když to jde), časy a rozšířené atributy
-  (ACL, SELinux). Řídké soubory zůstanou řídké, pevné odkazy ve stromu
-  zůstanou pevnými odkazy, symbolické odkazy se kopírují jako odkazy
-  (nebo jejich obsah, když se zaškrtne). Na btrfs a XFS se použije reflink,
-  na macOS `clonefile`.
-- `Shift+F5` kopie a `Shift+F6` přejmenování položky pod kurzorem,
-  `Shift+F4` nový soubor v editoru.
-- `Alt+F6` odkaz: symbolický, symbolický relativní, pevný.
-- `Ctrl+A` atributy: práva `rwx`, setuid, setgid, sticky, i pro více
-  položek naráz (rozdílné hodnoty jako `[?]`) a rekurzivně. Mění se jen to,
-  na co uživatel sáhl. Na Windows jen „jen pro čtení“.
-- `Alt+Del` přepíše soubory nulami a smaže je, včetně názvů.
-- `F3` na adresáři spočítá jeho velikost (i velikost označených adresářů)
-  a ukáže ji v panelu.
-- CI testuje i na Windows a macOS.
+### Added
+- **FAR-style dialogs:** input fields with history (`Ctrl+↓`), check boxes
+  (also three-state), radio buttons, buttons, `Tab` between controls,
+  highlighted letters as hotkeys.
+- **Progress window:** current file and total, counts and sizes, speed,
+  remaining time. An operation can be paused (`P`), sent to the background (`N`)
+  and cancelled (`Esc`; it waits meanwhile). Fast operations never show the window.
+- Background operations are shown on the right of the command line; `F12` brings
+  them back. `F10` asks when an operation is running and cleanly interrupts it
+  before exiting.
+- **Copy and move (`F5`, `F6`)** with a choice of what to do with an existing
+  target: ask, overwrite, skip, overwrite older, rename, append.
+  The dialog remembers the options; targets have history. A trailing slash on the
+  target means “into a directory”.
+- **Existing-target prompt** with the sizes and dates of both files and an
+  “Apply to all” option. Rename suggests a free name `name (2).ext`.
+- **Error dialog:** Retry, Skip, Skip all, Cancel and, depending on the
+  situation, a fallback (trash not possible → delete permanently).
+- A copy preserves permissions, owner (when possible), times and extended attributes
+  (ACL, SELinux). Sparse files stay sparse, hard links within the tree
+  stay hard links, symbolic links are copied as links
+  (or their content, when checked). On btrfs and XFS a reflink is used,
+  on macOS `clonefile`.
+- `Shift+F5` copies and `Shift+F6` renames the item under the cursor,
+  `Shift+F4` creates a new file in the editor.
+- `Alt+F6` link: symbolic, symbolic relative, hard.
+- `Ctrl+A` attributes: `rwx` permissions, setuid, setgid, sticky, also for several
+  items at once (differing values as `[?]`) and recursively. Only what the user
+  touched is changed. On Windows only “read-only”.
+- `Alt+Del` overwrites files with zeros and deletes them, names included.
+- `F3` on a directory computes its size (and the size of marked directories)
+  and shows it in the panel.
+- CI also tests on Windows and macOS.
 
-### Změněno
-- Přesun v rámci jednoho disku je jen přejmenování. Napříč disky se každý
-  soubor nejdřív zkopíruje, zapíše na disk a teprve pak se zdroj smaže.
-  Adresáře se slučují, zdrojový adresář zmizí, jen když je prázdný.
-- Přepisovaný soubor se zapíše vedle pod dočasným jménem a teprve pak
-  nahradí původní, takže přerušení nikdy nezanechá poloviční cíl.
-- Chybové hlášky jsou česky (nedostatečná oprávnění, plný disk…).
+### Changed
+- A move within one disk is just a rename. Across disks each file is first
+  copied, written to disk, and only then is the source deleted.
+  Directories are merged; the source directory disappears only when empty.
+- An overwritten file is written next to it under a temporary name and only then
+  replaces the original, so an interruption never leaves a half-written target.
+- Error messages are in Czech (insufficient permissions, disk full…).
 
 ## [0.3.0] – 2026-12-19
 
-Fáze 3: příkazová řádka a shell.
+Phase 3: command line and shell.
 
-### Přidáno
-- **Trvalý shell** (bash, zsh) v pseudoterminálu: proměnné, aliasy a `cd`
-  přežívají mezi příkazy, načte se vlastní `~/.bashrc` nebo `~/.zshrc`.
-- `Ctrl+O` ukáže shell i s výstupem dřívějších příkazů. Dá se v něm
-  pracovat, `Ctrl+O` na prázdném promptu vrátí panely.
-- Adresář se synchronizuje oběma směry. Příkaz z panelů běží v adresáři
-  panelu, po `cd` v shellu panel přejde za ním. Když shell do adresáře
-  nemůže, příkaz se nespustí a ukáže se proč.
-- Interaktivní programy (`vim`, `less`, `htop`, `ssh`…) běží přímo
-  v terminálu. Po skončení příkazu se panely vrátí samy.
-- **Asociace souborů** v configu (`[[associations]]`): vlastní příkaz pro
-  `Enter`, `F3` a `F4` podle masky, s makry `%f %p %d %n %s %%`.
-- **`Alt+F8` hledá v historii psaním** (fuzzy, nejlepší shody nahoře).
+### Added
+- **Persistent shell** (bash, zsh) in a pseudoterminal: variables, aliases and `cd`
+  survive between commands; your own `~/.bashrc` or `~/.zshrc` is loaded.
+- `Ctrl+O` shows the shell along with the output of earlier commands. You can
+  work in it; `Ctrl+O` at an empty prompt brings back the panels.
+- The directory is synchronized both ways. A command from the panels runs in the
+  panel's directory; after `cd` in the shell the panel follows. When the shell
+  cannot enter the directory, the command is not run and the reason is shown.
+- Interactive programs (`vim`, `less`, `htop`, `ssh`…) run directly
+  in the terminal. The panels come back by themselves when the command finishes.
+- **File associations** in the config (`[[associations]]`): a custom command for
+  `Enter`, `F3` and `F4` by mask, with macros `%f %p %d %n %s %%`.
+- **`Alt+F8` searches history as you type** (fuzzy, best matches on top).
 
-### Změněno
-- Rozepsaný řádek v shellu se před příkazem z panelů smaže, takže se
-  příkazy neslepí.
-- Jiné shelly než bash a zsh a Windows dál spouštějí každý příkaz zvlášť
-  přes `$SHELL -c`.
-- Licence je nově [0BSD](LICENSE) místo „MIT nebo Apache-2.0“: kód jde
-  použít k čemukoli bez povinnosti uvádět autora. Soubor `LICENSE` je
-  i v archivech vydání.
+### Changed
+- A half-typed line in the shell is cleared before a command from the panels, so
+  commands do not get glued together.
+- Shells other than bash and zsh, and Windows, still run each command separately
+  via `$SHELL -c`.
+- The license is now [0BSD](LICENSE) instead of “MIT or Apache-2.0”: the code can be
+  used for anything with no attribution required. The `LICENSE` file is
+  also in the release archives.
 
 ## [0.2.0] – 2026-12-19
 
-Fáze 2: plnohodnotné panely.
+Phase 2: full-featured panels.
 
-### Přidáno
-- 10 režimů zobrazení `Ctrl+1…0` se sloupci nastavitelnými jako ve FARu:
-  název, velikost, datum a čas, změněno/vytvořeno/přístup, práva, vlastník,
-  skupina, počet odkazů, přípona; více sloupců s názvy vedle sebe.
-- Filtr panelu (`F9`, `Ctrl+I`) s maskami a vylučováním za `|`.
-- Automatické obnovení panelů při změně na disku. Na discích Windows ve WSL,
-  síťových discích a FUSE se změny zjišťují pravidelnou kontrolou. Smazaný
-  adresář panel opustí do nejbližšího existujícího nadřazeného.
-- Oblíbené adresáře v `Alt+F1`/`Alt+F2` (`Ins` přidá, `Del` odebere, `1–9` skočí).
-- Barvy souborů podle masek z configu.
-- Ikony ve dvou sadách: jednoduché (běžné znaky) a Nerd Font.
-- Vlastník a skupina, čas vytvoření a posledního přístupu.
-- README se snímky obrazovky a automatická vydání binárek pro Linux,
-  Windows a macOS.
+### Added
+- 10 view modes `Ctrl+1…0` with columns configurable as in FAR:
+  name, size, date and time, modified/created/accessed, permissions, owner,
+  group, link count, extension; several name columns side by side.
+- Panel filter (`F9`, `Ctrl+I`) with masks and exclusions after `|`.
+- Automatic panel refresh on disk changes. On Windows drives in WSL,
+  network drives and FUSE, changes are detected by periodic polling. A deleted
+  directory is left for the nearest existing parent.
+- Favorite directories in `Alt+F1`/`Alt+F2` (`Ins` adds, `Del` removes, `1–9` jumps).
+- File colors by masks from the config.
+- Icons in two sets: simple (common characters) and Nerd Font.
+- Owner and group, creation and last access time.
+- README with screenshots and automatic binary releases for Linux,
+  Windows and macOS.
 
-### Změněno
-- Řazení podle přípony je asi pětkrát rychlejší (100 000 souborů za 44 ms).
-- Menu mají horké klávesy a hledání písmenem začíná shora.
-- V configu je `icons` teď `off`, `simple` nebo `nerd`; staré `true`/`false`
-  se načte jako dřív.
+### Changed
+- Sorting by extension is about five times faster (100,000 files in 44 ms).
+- Menus have hotkeys, and search by letter starts from the top.
+- In the config, `icons` is now `off`, `simple` or `nerd`; the old `true`/`false`
+  loads as before.
 
 ## [0.1.0] – 2026-12-19
 
-První funkční prototyp v terminálu.
+First working prototype in the terminal.
 
-### Přidáno
-- Dva panely, stručný/střední/plný režim, přirozené řazení, skryté soubory.
-- Pohyb šipkami ve stylu lynx, rychlé hledání `Alt+písmeno`.
-- Výběr (`Ins`, `Shift+šipky`, `+ - *` s maskami) se součty.
-- Kopírování a přesun na pozadí s průběhem, nový adresář, přejmenování,
-  mazání do koše i trvale.
-- Příkazová řádka s historií, `Ctrl+O`, `F3`/`F4` přes `$PAGER`/`$EDITOR`.
-- Menu umístění s disky (ve WSL `C:`, `D:`…), historie adresářů, myš.
-- Pět stylů čar a tři palety, nápověda `F1`, uložení nastavení.
+### Added
+- Two panels, brief/medium/full mode, natural sorting, hidden files.
+- Lynx-style arrow navigation, quick search `Alt+letter`.
+- Selection (`Ins`, `Shift+arrows`, `+ - *` with masks) with totals.
+- Background copy and move with progress, new directory, rename,
+  delete to trash or permanently.
+- Command line with history, `Ctrl+O`, `F3`/`F4` via `$PAGER`/`$EDITOR`.
+- Location menu with drives (in WSL `C:`, `D:`…), directory history, mouse.
+- Five line styles and three palettes, `F1` help, saving settings.
 
-[Nevydáno]: https://github.com/clusk/nearmc/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/clusk/nearmc/compare/v0.10.0...HEAD
 [0.10.0]: https://github.com/clusk/nearmc/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/clusk/nearmc/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/clusk/nearmc/compare/v0.7.0...v0.8.0

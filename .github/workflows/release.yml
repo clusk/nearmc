@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existující tag k (znovu)sestavení, např. v0.2.0"
+        description: "An existing tag to (re)build, e.g. v0.2.0"
         required: true
 
 permissions:
@@ -26,20 +26,20 @@ env:
 
 jobs:
   prepare:
-    name: Koncept vydání
+    name: Draft release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ env.TAG }}
-      - name: Tag odpovídá verzi v Cargo.toml
+      - name: Tag matches the version in Cargo.toml
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           if [ "v$version" != "$TAG" ]; then
-            echo "::error::Tag $TAG neodpovídá verzi $version v Cargo.toml"
+            echo "::error::Tag $TAG does not match version $version in Cargo.toml"
             exit 1
           fi
-      - name: Poznámky z CHANGELOG.md
+      - name: Notes from CHANGELOG.md
         run: |
           awk -v v="${TAG#v}" '
             /^## \[/ { p = index($0, "[" v "]") > 0; next }
@@ -47,7 +47,7 @@ jobs:
             p' CHANGELOG.md > notes.md
           [ -s notes.md ] || echo "nearmc $TAG" > notes.md
           cat notes.md
-      - name: Založit koncept (nebo aktualizovat existující)
+      - name: Create the draft (or update an existing one)
         run: |
           pre=""
           case "$TAG" in *-*) pre="--prerelease" ;; esac
@@ -58,7 +58,7 @@ jobs:
           fi
 
   build:
-    name: Sestavení ${{ matrix.target }}
+    name: Build ${{ matrix.target }}
     needs: prepare
     strategy:
       fail-fast: false
@@ -96,7 +96,7 @@ jobs:
       - name: musl-tools
         if: contains(matrix.target, 'musl')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - name: Sestavení
+      - name: Build
         run: |
           if [ "${{ matrix.target }}" = universal-apple-darwin ]; then
             for t in ${{ matrix.rust }}; do
@@ -111,7 +111,7 @@ jobs:
             cargo build --release --locked -p nearmc-tui --target ${{ matrix.target }}
             cargo build --release --locked -p nearmc-desktop --target ${{ matrix.desktop }}
           fi
-      - name: Balíček
+      - name: Package
         run: |
           name="nearmc-$TAG-${{ matrix.target }}"
           mkdir "$name"
@@ -127,15 +127,15 @@ jobs:
             tar czf "$name.tar.gz" "$name"
             echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
           fi
-      - name: Nahrát do vydání
+      - name: Upload to the release
         run: gh release upload "$TAG" "$ASSET" --clobber
 
   publish:
-    name: Zveřejnit
+    name: Publish
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - name: Kontrolní součty a zveřejnění
+      - name: Checksums and publishing
         run: |
           mkdir dist && cd dist
           gh release download "$TAG" --pattern 'nearmc-*'

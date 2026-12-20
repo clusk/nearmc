@@ -20,7 +20,7 @@ env:
 
 jobs:
   check:
-    name: Formát, clippy, testy (Linux)
+    name: Format, clippy, tests (Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -33,7 +33,7 @@ jobs:
       - run: cargo test --workspace --locked --no-fail-fast
 
   platforms:
-    name: Clippy a testy (${{ matrix.name }})
+    name: Clippy and tests (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:

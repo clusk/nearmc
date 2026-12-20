@@ -1,628 +1,628 @@
-# nearmc: vývojový plán
+# nearmc: development plan
 
-Dvoupanelový správce souborů ve stylu **FAR Manageru 3** (s prvky Midnight Commanderu), napsaný v **Rustu**. Poběží na **Linuxu, Windows a macOS** jako nativní aplikace a vykresluje se přes **GPU** (wgpu). Renderer je inspirovaný projektem uwterm.
+A two-panel file manager in the style of **FAR Manager 3** (with elements of Midnight Commander), written in **Rust**. It will run on **Linux, Windows and macOS** as a native application and render through the **GPU** (wgpu). The renderer is inspired by the uwterm project.
 
-> Stav: terminálová verze, fáze 1–5 hotové (podrobně v části „Stav“ níže).
+> Status: phases 1–9 done (v0.10.0): the terminal version and the GPU window. Details in the “Status” section below.
 
 ---
 
-## 1. Cíle a principy
+## 1. Goals and principles
 
-- **Vzhled:** rozložení FARu (dva panely se sloupci, dole příkazová řádka a lišta F1–F10, nahoře menu na F9), ale **moderní vykreslení**: tenké linky, zaoblené rohy, ikony typů souborů, stíny dialogů (viz bod 5). Klasický FAR s dvojitými čarami `╔═╗║` a modrou zůstává jako volitelné téma.
-- **Ovládání podle FARu 3.** Z MC se bere jen **lynx-like pohyb**: `→` vstoupí do adresáře, `←` jde o úroveň výš, když je příkazová řádka prázdná. Lze vypnout.
-- **Rychlé hledání `Alt+písmeno`** jako ve FARu je hlavní funkce, ne doplněk.
-- **Platformy:**
-  - Linux, Windows a macOS jako nativní GPU okno;
-  - později i terminálový frontend.
+- **Look:** the FAR layout (two panels with columns, command line and F1–F10 bar at the bottom, menu on F9 at the top), but with **modern rendering**: thin lines, rounded corners, file type icons, dialog shadows (see section 5). Classic FAR with double lines `╔═╗║` and blue stays as an optional theme.
+- **Controls follow FAR 3.** From MC we take only **lynx-like movement**: `→` enters a directory, `←` goes up a level when the command line is empty. Can be turned off.
+- **Quick search with `Alt+letter`** as in FAR is a core feature, not an add-on.
+- **Platforms:**
+  - Linux, Windows and macOS as a native GPU window;
+  - later also a terminal frontend.
   
-  Webová verze (WASM) se nedělá.
-- **Rychlost:** okamžitá odezva i v adresáři se 100 000+ soubory. UI nikdy neblokuje a překresluje se jen při událostech.
-- **Inspirace, ne kopírování:**
-  - ze **FARu 3** (FarGroup/FarManager, BSD-3) se bere chování a UX, **kód se nepřebírá**;
-  - far2l se nepoužívá;
-  - z MC jen koncept lynx-like pohybu.
-- **nearmc je samostatný projekt.** S uwterm nemá nic společného a nesdílí s ním žádný crate ani závislost. Z uwterm (MIT/Apache, náš projekt) se jen inspirujeme a kopírujeme z něj, co se hodí (renderer, terminál, SSH/SFTP). Zkopírovaný kód pak žije a vyvíjí se jen v nearmc.
-- **Licence:** 0BSD (co nejvolnější: použití k čemukoli bez povinnosti uvádět autora).
+  There will be no web version (WASM).
+- **Speed:** instant response even in a directory with 100,000+ files. The UI never blocks and redraws only on events.
+- **Inspiration, not copying:**
+  - from **FAR 3** (FarGroup/FarManager, BSD-3) we take behavior and UX, **no code is taken over**;
+  - far2l is not used;
+  - from MC only the concept of lynx-like movement.
+- **nearmc is a standalone project.** It has nothing to do with uwterm and shares no crate or dependency with it. From uwterm (MIT/Apache, our project) we only take inspiration and copy what is useful (renderer, terminal, SSH/SFTP). The copied code then lives and evolves only in nearmc.
+- **License:** 0BSD (as permissive as possible: use for anything without having to credit the author).
 
 ---
 
-## 2. Zdroje inspirace
+## 2. Sources of inspiration
 
 ### FAR Manager 3
-- **Nápověda** (`FarEng.hlf`, česká verze) a jazykové soubory slouží jako nejlepší specifikace chování a kláves.
-- **Zdrojáky v `far/`:**
-  - seznam souborů a panely (filelist, panel);
-  - rychlé hledání;
-  - kopírování a mazání;
-  - zvýrazňování souborů (highlight);
-  - KeyBar, dialogy;
-  - prohlížeč, editor;
-  - hledání souborů, filtry;
-  - příkazová řádka a historie.
-- **Studuje se chování:**
-  - jak se drží kurzor po obnovení a po návratu do rodiče;
-  - jak se zkracují dlouhá jména (`}`);
-  - režimy zobrazení `Ctrl+1…0` a definice sloupců;
-  - jak se chovají dialogy kopírování a konfliktů.
+- **Help** (`FarEng.hlf`, Czech version) and the language files serve as the best specification of behavior and keys.
+- **Sources in `far/`:**
+  - file list and panels (filelist, panel);
+  - quick search;
+  - copying and deleting;
+  - file highlighting (highlight);
+  - KeyBar, dialogs;
+  - viewer, editor;
+  - file search, filters;
+  - command line and history.
+- **Behavior to study:**
+  - how the cursor is kept after a refresh and after returning to the parent;
+  - how long names are shortened (`}`);
+  - view modes `Ctrl+1…0` and column definitions;
+  - how the copy and conflict dialogs behave.
 
 ### Midnight Commander
-- Lynx-like pohyb šipkami.
-- Koncept subshellu (synchronizace adresáře mezi shellem a panelem).
+- Lynx-like movement with arrows.
+- The subshell concept (directory synchronization between shell and panel).
 
 ### uwterm (`C:\Users\clusk\Desktop\uwterm`)
 
-Jen inspirace a zdroj kódu ke zkopírování, žádná vazba mezi projekty.
+Only inspiration and a source of code to copy, no link between the projects.
 
-| Crate | Co dělá | Co z toho zkopírovat a upravit |
+| Crate | What it does | What to copy from it and adapt |
 |---|---|---|
-| `uwterm-renderer` | wgpu renderer mřížky: glyph atlas (cosmic-text/swash + etagere), instancované quady (pozadí, glyf, dekorace), upload jen změněných řádků, správné sRGB, headless pixelové testy, shadery přechodů | **Základ `nearmc-render`.** Po zkopírování odpojit od `ScreenSnapshot` (alacritty) a napojit na obecnou mřížku buněk (ratatui Buffer) |
-| `font.rs` | sdílený FontSystem, metriky buňky, oprava bold fallbacku u variabilních fontů | Převzít a doplnit fallback fonty pro Linux a macOS a zabalený font |
-| `uwterm-terminal` | alacritty_terminal + portable-pty (ConPTY i unix PTY), snapshoty s dirty řádky, kódování kláves | **Vestavěný terminál pro `Ctrl+O`** a persistentní shell |
-| `uwterm-net` | russh (backend ring, na Windows bez CMake), `SftpClient`, `TransferQueue`, ssh_config, known_hosts, ProxyJump | **SFTP VFS** |
-| `uwterm-autocomplete` | nucleo fuzzy | Historie příkazů a adresářů, filtrování v menu |
-| `install.rs`, `instance.rs` | samoinstalace na Windows, jedna instance | Distribuce na Windows |
-| Engineering | edice 2024, `unsafe_code = forbid`, `unwrap/expect = deny`, clippy pedantic, criterion, headless GPU testy, thin LTO | Stejné nastavení |
+| `uwterm-renderer` | wgpu grid renderer: glyph atlas (cosmic-text/swash + etagere), instanced quads (background, glyph, decoration), upload of changed rows only, correct sRGB, headless pixel tests, transition shaders | **The base of `nearmc-render`.** After copying, detach it from `ScreenSnapshot` (alacritty) and connect it to a generic cell grid (ratatui Buffer) |
+| `font.rs` | shared FontSystem, cell metrics, bold fallback fix for variable fonts | Take over and add fallback fonts for Linux and macOS and a bundled font |
+| `uwterm-terminal` | alacritty_terminal + portable-pty (ConPTY and unix PTY), snapshots with dirty rows, key encoding | **Built-in terminal for `Ctrl+O`** and a persistent shell |
+| `uwterm-net` | russh (ring backend, no CMake on Windows), `SftpClient`, `TransferQueue`, ssh_config, known_hosts, ProxyJump | **SFTP VFS** |
+| `uwterm-autocomplete` | nucleo fuzzy | Command and directory history, filtering in menus |
+| `install.rs`, `instance.rs` | self-install on Windows, single instance | Distribution on Windows |
+| Engineering | edition 2024, `unsafe_code = forbid`, `unwrap/expect = deny`, clippy pedantic, criterion, headless GPU tests, thin LTO | Same settings |
 
-**iced se nepoužije.** UI nearmc je celé mřížka znaků, takže stačí `winit` + `wgpu` napřímo: menší závislosti, plná kontrola nad klávesnicí, bez vazby na wgpu verzi, kterou si vynutí iced.
+**iced will not be used.** The nearmc UI is entirely a character grid, so `winit` + `wgpu` directly are enough: fewer dependencies, full control over the keyboard, no tie to the wgpu version iced would force.
 
-**Žádný sdílený crate.** Renderer i další části se jednorázově zkopírují do nearmc a dál se vyvíjejí jen tady.
+**No shared crate.** The renderer and other parts are copied into nearmc once and evolve only here from then on.
 
 ---
 
-## 3. Technologie
+## 3. Technology
 
-| Oblast | Crate | Platformy |
+| Area | Crate | Platforms |
 |---|---|---|
-| Okno a vstup | `winit` | Linux (X11/Wayland), Windows, macOS |
-| GPU | `wgpu` (Vulkan / DX12 / Metal) | všude |
-| Fonty | `cosmic-text`, `swash`, `etagere` (atlas) | všude |
-| Ikony typů souborů | zabalený ikonový font (např. Nerd Fonts Symbols, MIT/OFL) | všude |
-| Widgety a layout | `ratatui-core`, `ratatui-widgets` | všude |
-| Terminálový frontend | `crossterm` (+ kitty keyboard protocol) | všude |
-| Async | `tokio` | všude |
-| Kanály, zámky | `flume`, `parking_lot` | |
-| Sledování změn | `notify` | všude |
-| Systémová volání | `rustix` (unix), `windows` (Win32) | podle OS |
-| uid/gid na jména | `uzers` | unix |
-| Masky | `globset` / `wildmatch` | všude |
-| Řazení | `natord` | všude |
-| Šířka znaků | `unicode-width`, `unicode-segmentation` | všude |
-| Kódování (prohlížeč souborů) | vlastní tabulky jednobajtových kódování (`encoding_rs` nemá CP852 ani CP437) | všude |
-| Velké soubory | čtení po blocích s LRU mezipamětí (`memmap2` by potřeboval `unsafe`) | všude |
-| Hledání bajtů | `memchr` | všude |
-| Hledání souborů | `ignore` (souběžný průchod, `.gitignore`), `regex` (bajtové regulární výrazy) | všude |
-| Volné místo na disku | `fs4` (statvfs / GetDiskFreeSpaceEx) | všude |
-| Koš | `trash` | všude |
-| Terminál | `alacritty_terminal`, `portable-pty` (kód zkopírovaný z uwterm) | všude |
-| SSH/SFTP | `russh`, `russh-sftp` (kód zkopírovaný z uwterm-net) | všude |
-| Archivy | `zip`, `tar`, `flate2`, `liblzma`, `zstd`, `bzip2`, `sevenz-rust2` (přednost crates, které se na Windows a macOS přeloží bez CMake) | všude |
-| Fuzzy | `nucleo` | všude |
-| Editor | `ropey` | všude |
-| Konfigurace | `serde` + `toml`, `directories` (XDG / AppData / Library) | všude |
-| Pluginy | WASM moduly (`wasmtime`, component model / WIT) | všude |
-| Logování | `tracing` + `tracing-appender` (do souboru) | |
-| Schránka | `arboard` | všude |
-| Testy | `insta`, `tempfile`, `proptest`, `criterion` | |
+| Window and input | `winit` | Linux (X11/Wayland), Windows, macOS |
+| GPU | `wgpu` (Vulkan / DX12 / Metal) | everywhere |
+| Fonts | `cosmic-text`, `swash`, `etagere` (atlas) | everywhere |
+| File type icons | bundled icon font (e.g. Nerd Fonts Symbols, MIT/OFL) | everywhere |
+| Widgets and layout | `ratatui-core`, `ratatui-widgets` | everywhere |
+| Terminal frontend | `crossterm` (+ kitty keyboard protocol) | everywhere |
+| Async | `tokio` | everywhere |
+| Channels, locks | `flume`, `parking_lot` | |
+| Change watching | `notify` | everywhere |
+| System calls | `rustix` (unix), `windows` (Win32) | per OS |
+| uid/gid to names | `uzers` | unix |
+| Masks | `globset` / `wildmatch` | everywhere |
+| Sorting | `natord` | everywhere |
+| Character width | `unicode-width`, `unicode-segmentation` | everywhere |
+| Encodings (file viewer) | own tables of single-byte encodings (`encoding_rs` has neither CP852 nor CP437) | everywhere |
+| Large files | block reads with an LRU cache (`memmap2` would need `unsafe`) | everywhere |
+| Byte search | `memchr` | everywhere |
+| File search | `ignore` (parallel walk, `.gitignore`), `regex` (byte regular expressions) | everywhere |
+| Free disk space | `fs4` (statvfs / GetDiskFreeSpaceEx) | everywhere |
+| Trash | `trash` | everywhere |
+| Terminal | `alacritty_terminal`, `portable-pty` (code copied from uwterm) | everywhere |
+| SSH/SFTP | `russh`, `russh-sftp` (code copied from uwterm-net) | everywhere |
+| Archives | `zip`, `tar`, `flate2`, `liblzma`, `zstd`, `bzip2`, `sevenz-rust2` (prefer crates that build on Windows and macOS without CMake) | everywhere |
+| Fuzzy | `nucleo` | everywhere |
+| Editor | `ropey` | everywhere |
+| Configuration | `serde` + `toml`, `directories` (XDG / AppData / Library) | everywhere |
+| Plugins | WASM modules (`wasmtime`, component model / WIT) | everywhere |
+| Logging | `tracing` + `tracing-appender` (to a file) | |
+| Clipboard | `arboard` | everywhere |
+| Tests | `insta`, `tempfile`, `proptest`, `criterion` | |
 
 ---
 
-## 4. Architektura
+## 4. Architecture
 
-Jádro i UI nezávisí na frontendu. Frontend (GPU okno nebo terminál) dodává jen **vstup a vykreslení**.
+The core and the UI do not depend on the frontend. The frontend (GPU window or terminal) supplies only **input and rendering**.
 
 ```
 nearmc/
-├── Cargo.toml              (workspace, společné lints a profily)
+├── Cargo.toml              (workspace, shared lints and profiles)
 ├── crates/
-│   ├── nearmc-core         model (Entry, Panel), řazení, výběr, rychlé hledání,
-│   │                       filtry, plánování operací
-│   ├── nearmc-vfs          trait Vfs (synchronní, volá se z worker vláken) + provideři:
-│   │                         local   (lokální disk, platformové části přes cfg)
-│   │                         sftp    (kód zkopírovaný z uwterm-net)
+│   ├── nearmc-core         model (Entry, Panel), sorting, selection, quick search,
+│   │                       filters, operation planning
+│   ├── nearmc-vfs          trait Vfs (synchronous, called from worker threads) + providers:
+│   │                         local   (local disk, platform parts via cfg)
+│   │                         sftp    (code copied from uwterm-net)
 │   │                         archive (zip, tar, 7z…)
-│   │                         memory  (testy)
-│   ├── nearmc-ui           widgety nad ratatui: Panel, Dialog, Menu, KeyBar, CmdLine,
-│   │                       Editor → kreslí do ratatui Buffer
-│   ├── nearmc-viewer       prohlížeč: zdroj po blocích, kódování a jejich odhad,
-│   │                       hledání (i hex), rozvržení textu a hex, kreslení
-│   ├── nearmc-find         hledání souborů: kritéria, souběžný průchod, obsah po blocích
-│   ├── nearmc-app          App state, Action, keymap, update smyčka, job engine
-│   ├── nearmc-config       config, keymap profily, témata, historie
-│   ├── nearmc-render       wgpu renderer mřížky (kód zkopírovaný z uwterm), fonty,
-│   │                       vektorové rámečky, ikony
-│   ├── nearmc-term         vestavěný terminál (alacritty_terminal + portable-pty)
-│   ├── nearmc-plugins      pluginové traity (příkazy, VFS, sloupce, hooky); WASM hostitel až později
+│   │                         memory  (tests)
+│   ├── nearmc-ui           widgets on top of ratatui: Panel, Dialog, Menu, KeyBar, CmdLine,
+│   │                       Editor → draw into a ratatui Buffer
+│   ├── nearmc-viewer       viewer: block source, encodings and their detection,
+│   │                       search (hex too), text and hex layout, drawing
+│   ├── nearmc-find         file search: criteria, parallel walk, content in blocks
+│   ├── nearmc-app          App state, Action, keymap, update loop, job engine
+│   ├── nearmc-config       config, keymap profiles, themes, history
+│   ├── nearmc-render       wgpu grid renderer (code copied from uwterm), fonts,
+│   │                       vector frames, icons
+│   ├── nearmc-term         built-in terminal (alacritty_terminal + portable-pty)
+│   ├── nearmc-plugins      plugin traits (commands, VFS, columns, hooks); WASM host later
 │   ├── nearmc-desktop      bin: winit + wgpu; Linux / Windows / macOS
-│   └── nearmc-tui          bin: terminálový frontend (crossterm)
-├── assets/fonts/           zabalený monospace font (OFL) a ikonový font
+│   └── nearmc-tui          bin: terminal frontend (crossterm)
+├── assets/fonts/           bundled monospace font (OFL) and icon font
 └── docs/keymap.md
 ```
 
-### Datový tok (Elm / TEA)
+### Data flow (Elm / TEA)
 
 ```
-Vstup (winit / crossterm) ─┐
-Změny FS (notify) ─────────┼─► Event ─► Keymap ─► Action ─► App::update(state)
-Progress jobů ─────────────┤                                        │
-Výstup PTY ────────────────┘                     render(state) ─► ratatui Buffer
+Input (winit / crossterm) ─┐
+FS changes (notify) ───────┼─► Event ─► Keymap ─► Action ─► App::update(state)
+Job progress ──────────────┤                                        │
+PTY output ────────────────┘                     render(state) ─► ratatui Buffer
                                                                     │
-                                          GPU renderer (desktop) nebo crossterm (tui)
+                                          GPU renderer (desktop) or crossterm (tui)
 ```
 
-### Klíčová pravidla
+### Key rules
 
-- **`Action` enum** obsahuje akce jako `CursorDown`, `EnterDir`, `QuickSearchStart(char)`, `Copy`, `SortBy(Name)`… Klávesy se na akce mapují tabulkou (`keymap.toml`), takže jde přemapovat cokoliv a mít víc profilů.
-- **Modální vrstvy (zásobník):** panely → příkazová řádka → rychlé hledání → dialog → menu. Událost dostane nejdřív vrchní vrstva.
+- **The `Action` enum** holds actions such as `CursorDown`, `EnterDir`, `QuickSearchStart(char)`, `Copy`, `SortBy(Name)`… Keys map to actions through a table (`keymap.toml`), so anything can be remapped and there can be several profiles.
+- **Modal layers (a stack):** panels → command line → quick search → dialog → menu. The top layer gets an event first.
 - **Panel state:**
   - `vfs_path`, `entries`, `cursor`, `scroll_top`, `selection: BitVec`, `sort`, `view_mode`, `filter`, `history`;
-  - po obnovení se **kurzor drží podle jména**;
-  - při návratu do rodiče stojí kurzor na adresáři, odkud jsme přišli.
-- **Názvy souborů jsou `OsString`.** Na Linuxu nemusí být v UTF-8. Zobrazují se ztrátově s escapováním, operace pracují s původními bajty.
-- **Každý VFS provider hlásí schopnosti** (práva a vlastníci, symlinky, koš, spouštění a shell, sledování změn, rychlá kopie). UI podle nich zapíná a vypíná funkce, takže jeden kód slouží lokálnímu disku, SFTP i archivu.
-- **I/O nikdy na vlákně UI.** Načítání adresářů, operace a hledání běží ve worker vláknech a výsledky posílají kanálem (s pořadovým číslem, starší výsledky se zahodí). `Vfs` je **synchronní** trait: jednodušší kód, žádný async v jádru. SFTP provider si uvnitř drží vlastní tokio runtime a volání blokuje ve svém workeru.
-- **Překreslování řízené událostmi** (`ControlFlow::Wait`), v klidu 0 % CPU i GPU.
-- **Terminálový frontend** obnoví terminál při panice i při Ctrl+C (panic hook, RAII guard).
+  - after a refresh the **cursor is kept by name**;
+  - when returning to the parent, the cursor lands on the directory we came from.
+- **File names are `OsString`.** On Linux they need not be UTF-8. They are displayed lossily with escaping; operations work with the original bytes.
+- **Every VFS provider reports its capabilities** (permissions and owners, symlinks, trash, execution and shell, change watching, fast copy). The UI turns features on and off accordingly, so one code path serves the local disk, SFTP and archives.
+- **Never I/O on the UI thread.** Directory loading, operations and search run in worker threads and send results over a channel (with a sequence number; older results are dropped). `Vfs` is a **synchronous** trait: simpler code, no async in the core. The SFTP provider keeps its own tokio runtime inside and blocks the calls in its worker.
+- **Event-driven redraws** (`ControlFlow::Wait`), 0 % CPU and GPU when idle.
+- **The terminal frontend** restores the terminal on panic and on Ctrl+C (panic hook, RAII guard).
 
 ---
 
-## 5. Vizuální styl a GPU renderer
+## 5. Visual style and GPU renderer
 
-### Princip: rámečky podle významu, ne podle znaků
-UI vrstva neskládá rámečky ze znaků `═║╔`. Popisuje je **významem** a vykreslení určuje téma. Významy jsou:
-- rámeček panelu, oddělovač sloupců, oddělovač stavového řádku;
-- rámeček dialogu, stín;
-- kurzorový řádek, označená položka.
+### Principle: frames by meaning, not by characters
+The UI layer does not assemble frames from `═║╔` characters. It describes them by **meaning**, and the theme decides how they are drawn. The meanings are:
+- panel frame, column separator, status line separator;
+- dialog frame, shadow;
+- cursor row, selected item.
 
-Rozložení zůstává v mřížce buněk, takže klávesnice, myš a sloupce fungují stejně. Mění se jen kresba:
-- **GPU frontend** kreslí rámečky jako **vektorová primitiva v shaderu**:
-  - linky přesně 1 fyzický pixel (nebo 1,5 / 2 px);
-  - zaoblené rohy s antialiasingem (SDF);
-  - poloprůhledné stíny pod dialogy;
-  - zaoblený zvýrazněný kurzorový řádek.
+The layout stays in the cell grid, so keyboard, mouse and columns work the same. Only the drawing changes:
+- **The GPU frontend** draws frames as **vector primitives in a shader**:
+  - lines exactly 1 physical pixel wide (or 1.5 / 2 px);
+  - antialiased rounded corners (SDF);
+  - semi-transparent shadows under dialogs;
+  - a rounded highlighted cursor row.
   
-  Linka může vést středem buňky nebo po její hraně, takže rámeček nemusí zabírat celou buňku.
-- **TUI frontend** mapuje totéž na Unicode znaky podle tématu.
+  A line can run through the middle of a cell or along its edge, so a frame need not take up a whole cell.
+- **The TUI frontend** maps the same to Unicode characters according to the theme.
 
-### Styly čar (součást tématu)
+### Line styles (part of the theme)
 
-| Styl | Znaky (TUI) | GPU | Dojem |
+| Style | Characters (TUI) | GPU | Impression |
 |---|---|---|---|
-| **Moderní (doporučený výchozí)** | tenké linky `─│`, zaoblené rohy `╭╮╰╯` | 1px linky, zaoblené rohy, stíny dialogů, bez svislých oddělovačů sloupců (jen mezery a jemné prokládání řádků) | jako dnešní TUI (lazygit, btop, helix) a moderní editory |
-| Minimalistický | bez rámečků, jen oddělovač panelů a stavového řádku | panely jako jemně odlišené plochy místo čar | nejčistší |
-| Tučný | `━┃┏┓┗┛` | 2px linky | výrazný, kontrastní |
-| Okrajový | osminové bloky `▔▁▏▕` (tenký rámeček na hraně buněk) | 1px linka na hraně buňky | rámeček neubírá místo |
-| FAR klasik | `═║╔╗╚╝╟─` + modrá paleta | dvojité 1px linky | věrný vzhled FARu |
+| **Modern (recommended default)** | thin lines `─│`, rounded corners `╭╮╰╯` | 1px lines, rounded corners, dialog shadows, no vertical column separators (just spaces and subtle row striping) | like today's TUIs (lazygit, btop, helix) and modern editors |
+| Minimalist | no frames, only the panel and status line separators | panels as subtly distinct areas instead of lines | cleanest |
+| Bold | `━┃┏┓┗┛` | 2px lines | striking, high contrast |
+| Edge | eighth blocks `▔▁▏▕` (thin frame on the cell edge) | 1px line on the cell edge | the frame takes no space |
+| FAR classic | `═║╔╗╚╝╟─` + blue palette | double 1px lines | faithful FAR look |
 
-### Další moderní prvky
-- **Ikony typů souborů** ze zabaleného ikonového fontu (Nerd Fonts Symbols): složka, obrázek, archiv, kód podle přípony. Font si balíme sami, takže ikony fungují všude. V TUI jen když je terminál umí.
-- **Označené soubory:** místo žlutého textu (FAR) akcentový pruh `▌` vlevo nebo `✓` + barva. Ve stylu FAR klasik žlutě.
-- **KeyBar:** místo `1Help 2UserMn` klávesové „čepičky“ (zaoblené obdélníky) s popiskem. V TUI inverzní barvy.
-- **Tenký scrollbar** na hraně panelu (v TUI `▐`).
-- **Aktivní panel** odlišený akcentovou barvou rámečku a nadpisu.
-- **Barevné palety** nezávislé na stylu čar: tmavá moderní (výchozí), světlá, FAR modrá, MC, Dracula.
+### Other modern elements
+- **File type icons** from the bundled icon font (Nerd Fonts Symbols): folder, image, archive, code by extension. We bundle the font ourselves, so icons work everywhere. In the TUI only when the terminal supports them.
+- **Selected files:** instead of yellow text (FAR) an accent bar `▌` on the left or `✓` + color. Yellow in the FAR classic style.
+- **KeyBar:** instead of `1Help 2UserMn`, key “caps” (rounded rectangles) with a label. Inverse colors in the TUI.
+- **Thin scrollbar** on the panel edge (`▐` in the TUI).
+- **Active panel** distinguished by the accent color of its frame and title.
+- **Color palettes** independent of the line style: dark modern (default), light, FAR blue, MC, Dracula.
 
-### Renderer (kód zkopírovaný z uwterm a upravený)
-- **Z `uwterm-renderer`:** glyph atlas, instancované quady, upload jen změněných řádků, sRGB.
-- **Nová vrstva vektorových primitiv** (linky, zaoblené obdélníky, stíny) přes SDF ve fragment shaderu, kreslená mezi pozadím a glyfy.
-- **Procedurální kreslení box-drawing znaků** (`U+2500–257F`, bloky `U+2580–259F`, stínování `░▒▓`) jako obdélníky, ne fontem. Platí pro styly FAR klasik a tučný i pro obsah souborů v prohlížeči. Bez toho by mezi buňkami byly mezery.
-- **Zabalený font** s licencí OFL (např. JetBrains Mono) a ikonový font jako výchozí. Systémové fonty volitelně.
-- **Okno a DPI:** počet sloupců a řádků podle velikosti okna, zoom `Ctrl+kolečko`, HiDPI a různé DPI monitorů.
-- **Myš s pixelovou přesností:**
-  - klik vybere položku, dvojklik do ní vstoupí;
-  - pravé tlačítko označí položku (jako FAR);
-  - kolečko scrolluje;
-  - klik na KeyBar nebo menu provede akci;
-  - drag & drop mezi panely a přetažení souborů z OS do okna.
-- **Animace** (plynulý scroll, pohyb kurzoru, otevření dialogu, inspirace přechody z uwterm) decentní a vypínatelné.
-- **Headless pixelové testy** včetně rámečků a všech stylů.
+### Renderer (code copied from uwterm and adapted)
+- **From `uwterm-renderer`:** glyph atlas, instanced quads, upload of changed rows only, sRGB.
+- **A new layer of vector primitives** (lines, rounded rectangles, shadows) via SDF in the fragment shader, drawn between the background and the glyphs.
+- **Procedural drawing of box-drawing characters** (`U+2500–257F`, blocks `U+2580–259F`, shading `░▒▓`) as rectangles, not from the font. Applies to the FAR classic and bold styles and to file contents in the viewer. Without it there would be gaps between cells.
+- **A bundled font** under the OFL license (e.g. JetBrains Mono) and an icon font as defaults. System fonts optional.
+- **Window and DPI:** number of columns and rows from the window size, zoom with `Ctrl+wheel`, HiDPI and monitors with different DPI.
+- **Pixel-precise mouse:**
+  - click selects an item, double click enters it;
+  - right button selects (marks) an item (as in FAR);
+  - the wheel scrolls;
+  - a click on the KeyBar or menu performs the action;
+  - drag & drop between panels and dragging files from the OS into the window.
+- **Animations** (smooth scrolling, cursor movement, dialog opening, inspired by the uwterm transitions), subtle and switchable off.
+- **Headless pixel tests** including frames and all styles.
 
 ---
 
-## 6. Rozdíly mezi platformami
+## 6. Platform differences
 
 | | Linux | Windows | macOS |
 |---|---|---|---|
-| `Alt+F1/F2` („disky“) | přípojné body (`/proc/self/mountinfo`), `/run/media`, domov, `/`, záložky, SFTP | **disky C:, D:…**, síťové sdílené složky, **WSL distribuce** (`\\wsl.localhost`), záložky, SFTP | `/Volumes`, domov, záložky, SFTP |
-| Atributy (`Ctrl+A`) | rwx, vlastník/skupina, xattr, časy | R/H/S/A, časy | rwx, xattr, quarantine |
-| Skryté soubory | tečka | atribut H | tečka + flag `hidden` |
-| Rychlá kopie | reflink (`FICLONE`), `copy_file_range` | `CopyFileEx` | `clonefile` (APFS) |
-| Koš | freedesktop Trash | Koš | Finder |
-| Otevřít soubor | `xdg-open` | `ShellExecute` | `open` |
-| Shell a PTY | bash/zsh/fish, unix PTY | pwsh/cmd/WSL, ConPTY | zsh, unix PTY |
-| Cesty | jména nemusí být UTF-8 | prefix `\\?\`, UTF-16 | normalizace NFD |
+| `Alt+F1/F2` (“drives”) | mount points (`/proc/self/mountinfo`), `/run/media`, home, `/`, bookmarks, SFTP | **drives C:, D:…**, network shares, **WSL distributions** (`\\wsl.localhost`), bookmarks, SFTP | `/Volumes`, home, bookmarks, SFTP |
+| Attributes (`Ctrl+A`) | rwx, owner/group, xattr, times | R/H/S/A, times | rwx, xattr, quarantine |
+| Hidden files | dot | H attribute | dot + `hidden` flag |
+| Fast copy | reflink (`FICLONE`), `copy_file_range` | `CopyFileEx` | `clonefile` (APFS) |
+| Trash | freedesktop Trash | Recycle Bin | Finder |
+| Open file | `xdg-open` | `ShellExecute` | `open` |
+| Shell and PTY | bash/zsh/fish, unix PTY | pwsh/cmd/WSL, ConPTY | zsh, unix PTY |
+| Paths | names need not be UTF-8 | `\\?\` prefix, UTF-16 | NFD normalization |
 
 ---
 
-## 7. Klávesnice
+## 7. Keyboard
 
-### Platformové poznámky
+### Platform notes
 
-- **GPU okno (winit)** dostává úplné události:
-  - `Alt+písmeno`, `Ctrl+1…0`, `Ctrl+Enter`, `Ctrl+[`;
-  - numerické `+ - *` zvlášť (`KeyLocation::Numpad`);
-  - **stisk samotného modifikátoru**, takže KeyBar přepíná popisky při držení Alt, Ctrl nebo Shift jako FAR.
-- **Česká klávesnice:**
-  - `Ctrl+1…0` a `Ctrl+Shift+0…9` se mapují podle **fyzické klávesy** (`KeyCode::Digit1`), protože horní řada píše `ěščřžýáíé`;
-  - `Alt+písmeno` pro rychlé hledání bere **znak** (`key_without_modifiers`), aby fungovalo i `Alt+č`.
+- **The GPU window (winit)** gets complete events:
+  - `Alt+letter`, `Ctrl+1…0`, `Ctrl+Enter`, `Ctrl+[`;
+  - numpad `+ - *` separately (`KeyLocation::Numpad`);
+  - **a press of a modifier alone**, so the KeyBar switches labels while Alt, Ctrl or Shift is held, as in FAR.
+- **Czech keyboard:**
+  - `Ctrl+1…0` and `Ctrl+Shift+0…9` are mapped by **physical key** (`KeyCode::Digit1`), because the top row types `ěščřžýáíé`;
+  - `Alt+letter` for quick search takes the **character** (`key_without_modifiers`), so that `Alt+č` works too.
 - **macOS:**
-  - Option jako Alt vyrábí speciální znaky, proto `key_without_modifiers`;
-  - F-klávesy vyžadují Fn (upozornit při prvním spuštění);
-  - `Cmd+C/V` pro schránku;
-  - `Ctrl+šipky` zabírá Mission Control.
-- **Kolize s desktopovým prostředím:** některá DE zabírají `Ctrl+F1…F12` nebo `Alt+F1` (přepínání ploch, menu). Upozornit na ně a nabídnout alternativy.
-- **Terminálový frontend** (legacy terminály nepřenášejí vše; ověřeno v prototypu):
-  - `Alt+písmeno` přichází jako ESC + písmeno (crossterm to rozpozná);
-  - `Ctrl+1`, `Ctrl+9`, `Ctrl+0` přijdou jako číslice, `Ctrl+3` jako ESC, `Ctrl+8` jako Backspace: **nejdou rozlišit**, režimy zobrazení jsou proto i v menu F9 (horké klávesy 1–0);
-  - `Ctrl+2` přijde jako `Ctrl+Mezerník` (frontend ho mapuje zpět), `Ctrl+6` a `Ctrl+7` projdou;
-  - `Ctrl+4` a `Ctrl+5` jsou na drátě totéž co `Ctrl+\` a `Ctrl+]` a berou se tak;
-  - `Ctrl+I` je Tab: filtr panelu je proto i v menu F9;
-  - `Ctrl+Enter` nejde rozlišit od Enter: záložní `Ctrl+J`;
-  - numerické `+ - *` nejsou rozlišitelné: fungují jen při prázdné příkazové řádce;
-  - řešení: kitty keyboard protocol, pokud je k dispozici (`supports_keyboard_enhancement()`), jinak záložní mapování; upozornit na menu akcelerátory v gnome-terminalu a `escape-time` v tmux.
-- **Windows Terminal (vývoj ve WSL):**
-  - `Alt+Enter` přepíná celou obrazovku (terminál ho aplikaci nepošle);
-  - na české klávesnici je `Ctrl+Alt` totéž co AltGr, takže zkratky `Ctrl+Alt+…` nepoužívat;
-  - `Ctrl+české znaky z horní řady` se mapují na číslice (`+ěščřžýáíé` → 1…0).
-- **Profily:** `keymap.{linux,windows,macos,tui}.toml` + **diagnostika kláves**: `nearmc --keys` vypíše, co terminál poslal a jak to frontend přeložil (hotovo v prototypu).
+  - Option as Alt produces special characters, hence `key_without_modifiers`;
+  - F keys require Fn (warn on first start);
+  - `Cmd+C/V` for the clipboard;
+  - `Ctrl+arrows` are taken by Mission Control.
+- **Collisions with the desktop environment:** some DEs take `Ctrl+F1…F12` or `Alt+F1` (workspace switching, menus). Warn about them and offer alternatives.
+- **Terminal frontend** (legacy terminals do not pass everything; verified in the prototype):
+  - `Alt+letter` arrives as ESC + letter (crossterm recognizes it);
+  - `Ctrl+1`, `Ctrl+9`, `Ctrl+0` arrive as digits, `Ctrl+3` as ESC, `Ctrl+8` as Backspace: **they cannot be told apart**, so the view modes are also in the F9 menu (hotkeys 1–0);
+  - `Ctrl+2` arrives as `Ctrl+Space` (the frontend maps it back), `Ctrl+6` and `Ctrl+7` get through;
+  - `Ctrl+4` and `Ctrl+5` are the same on the wire as `Ctrl+\` and `Ctrl+]` and are treated as such;
+  - `Ctrl+I` is Tab: so the panel filter is also in the F9 menu;
+  - `Ctrl+Enter` cannot be told from Enter: fallback `Ctrl+J`;
+  - numpad `+ - *` cannot be distinguished: they work only with an empty command line;
+  - solution: kitty keyboard protocol when available (`supports_keyboard_enhancement()`), otherwise a fallback mapping; warn about menu accelerators in gnome-terminal and `escape-time` in tmux.
+- **Windows Terminal (development in WSL):**
+  - `Alt+Enter` toggles full screen (the terminal does not pass it to the application);
+  - on the Czech keyboard `Ctrl+Alt` is the same as AltGr, so do not use `Ctrl+Alt+…` shortcuts;
+  - `Ctrl` with the Czech characters of the top row is mapped to digits (`+ěščřžýáíé` → 1…0).
+- **Profiles:** `keymap.{linux,windows,macos,tui}.toml` + **key diagnostics**: `nearmc --keys` prints what the terminal sent and how the frontend translated it (done in the prototype).
 
-### Výchozí klávesy (FAR profil)
+### Default keys (FAR profile)
 
-**Navigace**
+**Navigation**
 
-| Klávesa | Akce |
+| Key | Action |
 |---|---|
-| `↑↓ PgUp PgDn Home End` | pohyb kurzoru |
-| `Enter` | vstoupit do adresáře nebo spustit soubor (spustitelný se spustí, jinak se otevře podle asociace) |
-| `→` / `←` | lynx-like: dovnitř / o úroveň výš (při prázdné cmdline) |
-| `Ctrl+PgUp` / `Ctrl+PgDn` | o úroveň výš / dovnitř |
-| `Ctrl+\` | kořen |
-| `Tab` | přepnout panel |
-| **`Alt+písmeno`** | **rychlé hledání:** okénko pod panelem, kurzor skáče na první shodu prefixu. Funguje `*` a `?`. `Ctrl+Enter` (záloha `↓`) jde na další shodu, `Ctrl+Shift+Enter` (záloha `↑`) na předchozí. Ukončí se klávesou `Esc`, šipkami nebo Enterem; Enter rovnou vstoupí do adresáře |
-| `Alt+F1` / `Alt+F2` | menu umístění („disky“, viz bod 6) |
-| `Alt+F12` | historie adresářů |
-| `Ctrl+Shift+0…9` / `Ctrl+0…9` | uložit / použít zkratku adresáře |
+| `↑↓ PgUp PgDn Home End` | cursor movement |
+| `Enter` | enter a directory or run a file (an executable runs, anything else opens by association) |
+| `→` / `←` | lynx-like: in / up a level (with an empty cmdline) |
+| `Ctrl+PgUp` / `Ctrl+PgDn` | up a level / in |
+| `Ctrl+\` | root |
+| `Tab` | switch panel |
+| **`Alt+letter`** | **quick search:** a small box under the panel, the cursor jumps to the first prefix match. `*` and `?` work. `Ctrl+Enter` (fallback `↓`) goes to the next match, `Ctrl+Shift+Enter` (fallback `↑`) to the previous one. Ends with `Esc`, the arrows or Enter; Enter enters the directory right away |
+| `Alt+F1` / `Alt+F2` | location menu (“drives”, see section 6) |
+| `Alt+F12` | directory history |
+| `Ctrl+Shift+0…9` / `Ctrl+0…9` | save / use a directory shortcut |
 
-**Panely**
+**Panels**
 
-| Klávesa | Akce |
+| Key | Action |
 |---|---|
-| `Ctrl+O` | schovat panely a ukázat vestavěný terminál |
-| `Ctrl+U` | prohodit panely |
-| `Ctrl+P` | schovat neaktivní panel |
-| `Ctrl+F1` / `Ctrl+F2` | schovat levý / pravý panel |
-| `Ctrl+1…0` | režimy zobrazení (stručný, střední, plný, široký, detailní, vlastníci, linky…) |
-| `Ctrl+F3…F11` | řadit podle jména, přípony, mtime, velikosti, bez řazení, ctime, atime… |
-| `Ctrl+F12` | menu řazení |
-| `Ctrl+H` | skryté soubory |
-| `Ctrl+R` | obnovit |
+| `Ctrl+O` | hide the panels and show the built-in terminal |
+| `Ctrl+U` | swap panels |
+| `Ctrl+P` | hide the inactive panel |
+| `Ctrl+F1` / `Ctrl+F2` | hide the left / right panel |
+| `Ctrl+1…0` | view modes (brief, medium, full, wide, detailed, owners, links…) |
+| `Ctrl+F3…F11` | sort by name, extension, mtime, size, unsorted, ctime, atime… |
+| `Ctrl+F12` | sort menu |
+| `Ctrl+H` | hidden files |
+| `Ctrl+R` | refresh |
 | `Ctrl+L` | info panel |
-| `Ctrl+Q` | rychlý náhled |
-| `Ctrl+T` | strom |
-| `Ctrl+I` | filtr panelu |
-| `Ctrl+B` | zobrazit / skrýt KeyBar |
+| `Ctrl+Q` | quick view |
+| `Ctrl+T` | tree |
+| `Ctrl+I` | panel filter |
+| `Ctrl+B` | show / hide the KeyBar |
 
-**Výběr**
+**Selection**
 
-| Klávesa | Akce |
+| Key | Action |
 |---|---|
-| `Ins`, `Shift+šipky` | označit položku |
-| šedé `+` / `-` | výběr / odznačení podle masky |
-| šedé `*` | invertovat výběr |
-| `Ctrl+M` | obnovit poslední výběr |
+| `Ins`, `Shift+arrows` | select an item |
+| gray `+` / `-` | select / deselect by mask |
+| gray `*` | invert selection |
+| `Ctrl+M` | restore the last selection |
 
-**Operace**
+**Operations**
 
-| Klávesa | Akce |
+| Key | Action |
 |---|---|
-| `F3` | prohlížeč (na adresáři spočítá velikost) |
+| `F3` | viewer (on a directory it computes the size) |
 | `F4` | editor |
-| `Alt+F3` / `Alt+F4` | externí prohlížeč / editor |
-| `F5` / `Shift+F5` | kopírovat / kopie na místě |
-| `F6` / `Shift+F6` | přesunout nebo přejmenovat / přejmenovat na místě |
-| `F7` | nový adresář (umí i `a/b/c`) |
-| `F8` | smazat do koše |
-| `Shift+Del` | trvale smazat |
+| `Alt+F3` / `Alt+F4` | external viewer / editor |
+| `F5` / `Shift+F5` | copy / copy in place |
+| `F6` / `Shift+F6` | move or rename / rename in place |
+| `F7` | new directory (`a/b/c` works too) |
+| `F8` | delete to trash |
+| `Shift+Del` | delete permanently |
 | `Alt+Del` | wipe |
-| `Shift+F4` | nový soubor |
-| `Alt+F6` | vytvořit symlink nebo hardlink |
-| `Ctrl+A` | atributy (práva, vlastník, časy) |
-| `Alt+F7` | hledání souborů |
-| `F2` | uživatelské menu |
+| `Shift+F4` | new file |
+| `Alt+F6` | create a symlink or hardlink |
+| `Ctrl+A` | attributes (permissions, owner, times) |
+| `Alt+F7` | file search |
+| `F2` | user menu |
 | `F9` | menu |
-| `F10` | konec |
-| `F1` | nápověda |
-| `F11` | pluginy |
-| `Alt+Shift+F9` | nastavení |
+| `F10` | quit |
+| `F1` | help |
+| `F11` | plugins |
+| `Alt+Shift+F9` | settings |
 
-**Příkazová řádka**
+**Command line**
 
-| Klávesa | Akce |
+| Key | Action |
 |---|---|
-| běžné znaky | píší se do cmdline |
-| `Enter` | spustit příkaz |
-| `Ctrl+Enter` | vložit jméno souboru pod kurzorem |
-| `Ctrl+F` | vložit celou cestu |
-| `Ctrl+[` / `Ctrl+]` | vložit cestu levého / pravého panelu |
-| `Ctrl+E` / `Ctrl+X` | procházet historii |
-| `Alt+F8` | historie příkazů (fuzzy) |
-| `Ctrl+Y` | smazat řádek |
+| ordinary characters | are typed into the cmdline |
+| `Enter` | run the command |
+| `Ctrl+Enter` | insert the file name under the cursor |
+| `Ctrl+F` | insert the full path |
+| `Ctrl+[` / `Ctrl+]` | insert the path of the left / right panel |
+| `Ctrl+E` / `Ctrl+X` | browse the history |
+| `Alt+F8` | command history (fuzzy) |
+| `Ctrl+Y` | delete the line |
 
 ---
 
-## 8. Fáze vývoje
+## 8. Development phases
 
-Odhady počítají s jedním vývojářem na plný úvazek a jsou orientační.
+Estimates assume one full-time developer and are rough.
 
-### Změna pořadí: terminál napřed
-Vývoj běží ve WSL v normálním terminálu (Windows Terminal), ne přes WSLg. Proto se **terminálový frontend `nearmc-tui` dělá jako první** a GPU frontend (`nearmc-render` + `nearmc-desktop`) až po něm. Architektura se tím nemění: UI kreslí do ratatui `Buffer`, takže GPU frontend později jen nahradí vstup a vykreslení.
+### Changed order: terminal first
+Development happens in WSL in a normal terminal (Windows Terminal), not through WSLg. That is why the **terminal frontend `nearmc-tui` comes first** and the GPU frontend (`nearmc-render` + `nearmc-desktop`) after it. The architecture does not change: the UI draws into a ratatui `Buffer`, so the GPU frontend later just replaces input and rendering.
 
-### Stav: funkční TUI prototyp (prosinec 2026)
-Hotovo (crates `nearmc-core`, `nearmc-vfs`, `nearmc-ui`, `nearmc-app`, `nearmc-tui`):
-- dva panely, režimy stručný/střední/plný, řazení (přirozené, adresáře nahoře), skryté soubory;
-- lynx-like ←/→, návrat do rodiče na původní adresář, `Ctrl+PgUp/PgDn`, `Ctrl+\`, `Tab`, `Ctrl+U`, `Ctrl+R`;
-- **rychlé hledání `Alt+písmeno`** jako ve FARu (nepasující znak se nepřijme, ↑/↓ další shoda);
-- výběr `Ins`, `Shift+šipky`, `+ - *` s maskami, součty ve spodním rámečku;
-- F5/F6 kopie a přesun na pozadí s ukazatelem průběhu a přerušením (nikdy nepřepisuje, zdroj se maže až po čisté kopii), `Shift+F6`, F7 (i `a/b/c`), F8 do koše, `Shift+F8`/`Shift+Del` trvale;
-- příkazová řádka (`cd` uvnitř, ostatní přes `$SHELL`, historie `Ctrl+E/X`, `Alt+F8`, vkládání jmen a cest), `Ctrl+O`;
-- F3/F4 přes `$PAGER`/`$EDITOR`, Enter otevře soubor přes `wslview`/`xdg-open`;
-- `Alt+F1/F2` (domov, kořen, disky z `/proc/self/mountinfo`, ve WSL `C:`, `D:`…), `Alt+F12` historie adresářů;
-- F9 nastavení (styl čar, paleta, režim, řazení), F1 nápověda, myš, uložení do `~/.config/nearmc/config.toml`;
-- všech pět stylů čar a tři palety.
+### Status: working TUI prototype (December 2026)
+Done (crates `nearmc-core`, `nearmc-vfs`, `nearmc-ui`, `nearmc-app`, `nearmc-tui`):
+- two panels, brief/medium/full modes, sorting (natural, directories first), hidden files;
+- lynx-like ←/→, returning to the parent lands on the original directory, `Ctrl+PgUp/PgDn`, `Ctrl+\`, `Tab`, `Ctrl+U`, `Ctrl+R`;
+- **quick search `Alt+letter`** as in FAR (a non-matching character is not accepted, ↑/↓ next match);
+- selection with `Ins`, `Shift+arrows`, `+ - *` with masks, totals in the bottom frame;
+- F5/F6 copy and move in the background with a progress indicator and interruption (never overwrites, the source is deleted only after a clean copy), `Shift+F6`, F7 (`a/b/c` too), F8 to trash, `Shift+F8`/`Shift+Del` permanently;
+- command line (`cd` handled internally, everything else through `$SHELL`, history `Ctrl+E/X`, `Alt+F8`, inserting names and paths), `Ctrl+O`;
+- F3/F4 through `$PAGER`/`$EDITOR`, Enter opens a file through `wslview`/`xdg-open`;
+- `Alt+F1/F2` (home, root, drives from `/proc/self/mountinfo`, in WSL `C:`, `D:`…), `Alt+F12` directory history;
+- F9 settings (line style, palette, mode, sorting), F1 help, mouse, saving to `~/.config/nearmc/config.toml`;
+- all five line styles and three palettes.
 
-**Fáze 2 (Plnohodnotné panely) – hotovo v TUI:**
-- **10 režimů zobrazení `Ctrl+1…0`** se sloupci z configu v syntaxi FARu (`columns = "N,S,D,T"`, `widths = "0,8,8,5"`, více `N` = pruhy). Sloupce: název, velikost, datum, čas, změněno/vytvořeno/přístup, práva, vlastník, skupina, počet odkazů, přípona. Úzký panel vypouští sloupce zprava, jméno má vždy aspoň 8 znaků.
-- **Sledování změn:** inotify přes `notify`, debounce 200 ms (nejdéle 1 s, takže při dlouhé kopii panel žije). Na discích, kde inotify nevidí cizí změny (9p/drvfs ve WSL, NFS, CIFS, FUSE), se navíc každých 1,5 s kontroluje čas změny adresáře. Ověřeno: soubor vytvořený z Windows se ve WSL objeví do ~1 s. Smazaný adresář panel tiše opustí k nejbližšímu existujícímu rodiči.
-- **Filtr panelu** (`Ctrl+I`, F9): masky FARu včetně vylučování za `|` (`*.rs,*.toml|build.rs`), adresáře zůstávají vidět, filtr je v titulku panelu a ukládá se.
-- **Zvýrazňování podle masek** z configu (`[[highlight]]`, barva = role palety nebo `#rrggbb`); výchozí skupiny: dočasné, archivy, média, dokumenty, zdrojáky.
-- **Ikony** typů souborů v F9 ve dvou sadách. *Jednoduché* používají jen běžné znaky (`▸ » → × * ■ ☼ ♪ ► ≡ λ ·`), které mají Cascadia Mono, Consolas i DejaVu Sans Mono, takže fungují bez instalace písma. *Nerd Font* potřebuje Nerd Font **v terminálu**: ve WSL to znamená písmo nainstalované ve Windows a nastavené ve Windows Terminalu. Bez něj Windows doplní znaky ze Segoe Fluent Icons, které mají na stejných místech jiné symboly.
-- **Oblíbené adresáře** v `Alt+F1/F2`: `Ins` přidá, `Del` odebere, `1–9` skočí.
-- Vlastník a skupina (jména s cache), čas vytvoření a přístupu.
-- **Výkon** (100 500 položek, release): načtení 270 ms na pozadí; výpis 46 ms, obnovení 37 ms, řazení podle přípony 44 ms, filtr 24 ms, snímek 1,5 ms. Lazy `stat` zatím není potřeba.
-- Menu: horké klávesy, první písmeno hledá od začátku.
+**Phase 2 (Full-featured panels) – done in the TUI:**
+- **10 view modes `Ctrl+1…0`** with columns from the config in FAR syntax (`columns = "N,S,D,T"`, `widths = "0,8,8,5"`, several `N` = stripes). Columns: name, size, date, time, modified/created/accessed, permissions, owner, group, link count, extension. A narrow panel drops columns from the right; the name always gets at least 8 characters.
+- **Change watching:** inotify via `notify`, 200 ms debounce (at most 1 s, so the panel stays alive during a long copy). On disks where inotify does not see foreign changes (9p/drvfs in WSL, NFS, CIFS, FUSE), the directory's modification time is additionally checked every 1.5 s. Verified: a file created from Windows shows up in WSL within ~1 s. When its directory is deleted, the panel quietly moves to the nearest existing parent.
+- **Panel filter** (`Ctrl+I`, F9): FAR masks including exclusions after `|` (`*.rs,*.toml|build.rs`), directories stay visible, the filter is shown in the panel title and is saved.
+- **Highlighting by masks** from the config (`[[highlight]]`, color = palette role or `#rrggbb`); default groups: temporary, archives, media, documents, sources.
+- **File type icons** in F9 in two sets. *Simple* uses only common characters (`▸ » → × * ■ ☼ ♪ ► ≡ λ ·`) that Cascadia Mono, Consolas and DejaVu Sans Mono all have, so it works without installing a font. *Nerd Font* needs a Nerd Font **in the terminal**: in WSL that means a font installed in Windows and set in Windows Terminal. Without it Windows fills in characters from Segoe Fluent Icons, which has different symbols at the same code points.
+- **Favorite directories** in `Alt+F1/F2`: `Ins` adds, `Del` removes, `1–9` jumps.
+- Owner and group (names with a cache), creation and access time.
+- **Performance** (100,500 entries, release): loading 270 ms in the background; listing 46 ms, refresh 37 ms, sorting by extension 44 ms, filter 24 ms, frame 1.5 ms. Lazy `stat` is not needed yet.
+- Menus: hotkeys, the first letter searches from the top.
 
-**Fáze 3 (Příkazová řádka a shell) – hotovo v TUI (v0.3.0):**
-- Nová crate **`nearmc-shell`**: jeden interaktivní shell v PTY (`portable-pty`) po celou dobu běhu. Start-up soubory v dočasném adresáři nejdřív načtou uživatelův `~/.bashrc` (bash přes `--rcfile`) nebo `~/.zshrc` (zsh přes `ZDOTDIR`), pak přidají **prompt hook**: před každým promptem vypíše soukromou sekvenci `ESC ] 6973 ; status ; cwd BEL`. Vlastní číslo OSC se nebije s OSC 7/133, které používají terminály a prompt témata. Skener sekvenci vyřízne z výstupu, i když přijde rozdělená do více čtení.
-- **Předávání terminálu:** panely jsou na alternativní obrazovce, shell vlastní hlavní obrazovku. Výstup shellu jde do skutečného terminálu bajt po bajtu a klávesy (raw stdin přes `poll`) do PTY, takže emulaci dělá sám terminál: barvy, celoobrazovkové programy, scrollback. Zatímco jsou vidět panely, výstup shellu čeká v bufferu (max 4 MB).
-- **Synchronizace adresáře:** před příkazem z panelů se shell přepne do adresáře panelu (` cd -- '…'`, mezera na začátku = mimo historii díky `HISTCONTROL=ignorespace` / `HIST_IGNORE_SPACE`). To proběhne ještě za zobrazených panelů. Když po `cd` hook nehlásí správný adresář, příkaz se nespustí a panely ukážou chybu. Po návratu jde aktivní panel za adresářem shellu.
-- Rozepsaný řádek v shellu se před příkazem z panelů smaže (`Ctrl+E Ctrl+U`, výchozí emacs klávesy bashe i zsh).
-- Shell se spustí hned se startem nearmc. Když nemůže do adresáře panelu, startuje v `$HOME`. Po `exit` se při dalším příkazu spustí nový.
-- **Asociace souborů** `[[associations]]` (masky → `open`/`view`/`edit`, makra `%f %p %d %n %s %%`). Bere se první pravidlo, které má danou akci, jinak výchozí chování.
-- **Fuzzy historie `Alt+F8`** přes `nucleo-matcher`: menu umí režim filtrování, nejlepší shody nahoře, šířka okna se při psaní nemění.
-- **Zatím chybí:** fish a PowerShell (fish není ve vývojovém prostředí, pwsh patří k Windows), trvalý shell na Windows (ConPTY), uložení historie příkazů mezi spuštěními, vnořené shelly (`bash` uvnitř, `ssh`) hook nemají, takže z nich `Ctrl+O` nevrací. Musí se nejdřív ukončit, stejně jako v MC.
+**Phase 3 (Command line and shell) – done in the TUI (v0.3.0):**
+- New crate **`nearmc-shell`**: one interactive shell in a PTY (`portable-pty`) for the whole run. Startup files in a temporary directory first load the user's `~/.bashrc` (bash via `--rcfile`) or `~/.zshrc` (zsh via `ZDOTDIR`), then add a **prompt hook**: before every prompt it prints a private sequence `ESC ] 6973 ; status ; cwd BEL`. The custom OSC number does not clash with OSC 7/133 used by terminals and prompt themes. A scanner cuts the sequence out of the output even when it arrives split across several reads.
+- **Terminal handoff:** the panels are on the alternate screen, the shell owns the main screen. Shell output goes to the real terminal byte for byte and keys (raw stdin via `poll`) go to the PTY, so the terminal itself does the emulation: colors, full-screen programs, scrollback. While the panels are visible, shell output waits in a buffer (max 4 MB).
+- **Directory synchronization:** before a command from the panels, the shell switches to the panel's directory (` cd -- '…'`, a leading space = kept out of history thanks to `HISTCONTROL=ignorespace` / `HIST_IGNORE_SPACE`). This happens while the panels are still shown. If after `cd` the hook does not report the right directory, the command is not run and the panels show an error. On return, the active panel follows the shell's directory.
+- A half-typed line in the shell is cleared before a command from the panels (`Ctrl+E Ctrl+U`, the default emacs keys of both bash and zsh).
+- The shell starts right when nearmc starts. If it cannot enter the panel's directory, it starts in `$HOME`. After `exit`, a new one starts with the next command.
+- **File associations** `[[associations]]` (masks → `open`/`view`/`edit`, macros `%f %p %d %n %s %%`). The first rule that has the given action wins, otherwise the default behavior.
+- **Fuzzy history `Alt+F8`** via `nucleo-matcher`: the menu has a filtering mode, best matches on top, the window width does not change while typing.
+- **Still missing:** fish and PowerShell (fish is not in the development environment, pwsh belongs to Windows), a persistent shell on Windows (ConPTY), saving command history between runs; nested shells (`bash` inside, `ssh`) have no hook, so `Ctrl+O` does not return from them. They must be exited first, just like in MC.
 
-**Fáze 4 (Souborové operace) – hotovo v TUI (v0.4.0):**
-- **Operační engine** v `nearmc-vfs/src/ops/`: rozhraní `Ui` (průběh, dotaz na konflikt, dotaz po chybě) a `Control` (zrušení, pauza). Engine neví nic o vykreslování. Aplikace ho pouští ve vlákně a otázky předává přes kanály. Odpověď, která nepřijde (aplikace končí), znamená Zrušit.
-- **Kopie:** nový soubor přes `create_new`, přepis přes dočasné jméno a `rename`, takže přerušení nezanechá poloviční cíl. Data:
-  - Linux: `FICLONE` (reflink), pak `SEEK_DATA`/`SEEK_HOLE` (řídké soubory) s `copy_file_range` po 4 MiB, jinak `read`/`write` po 1 MiB;
+**Phase 4 (File operations) – done in the TUI (v0.4.0):**
+- **Operation engine** in `nearmc-vfs/src/ops/`: a `Ui` interface (progress, conflict prompt, error prompt) and `Control` (cancel, pause). The engine knows nothing about drawing. The application runs it in a thread and passes the questions over channels. An answer that never comes (the application is quitting) means Cancel.
+- **Copy:** a new file via `create_new`, an overwrite via a temporary name and `rename`, so an interruption never leaves a half-written target. Data:
+  - Linux: `FICLONE` (reflink), then `SEEK_DATA`/`SEEK_HOLE` (sparse files) with `copy_file_range` in 4 MiB chunks, otherwise `read`/`write` in 1 MiB chunks;
   - macOS: `fclonefileat`;
-  - Windows a jinde: proudová kopie po blocích s průběhem. `CopyFileEx` by potřeboval `unsafe` FFI, takže zatím ne.
-- **Metadata** (best effort, tiše): `lchown` (jinak aspoň skupina), xattr včetně ACL a SELinuxu, práva, časy s `utimensat` bez sledování symlinků. Windows: časy a „jen pro čtení“. Pevné odkazy ve stromu přes mapu (dev, ino), cykly symlinků přes zásobník.
-- **Přesun:** `renameat2(RENAME_NOREPLACE)`, kde chybí, tak kontrola + `rename`. Napříč disky po souborech kopie + `fsync` + smazání. Adresáře se slučují, `remove_dir` jen prázdného. Změna jen velikosti písmen funguje i na Windows a macOS.
-- **Konflikty:** Přepsat, Přeskočit, Přejmenovat (`název (2).přípona`), Připojit, Přepsat starší, Zrušit, vždy s „Všem dalším“. **Chyby:** Opakovat, Přeskočit, Přeskočit vše, Zrušit a náhradní řešení (koš → trvale, wipe pevného odkazu → jen smazat).
-- **Mazání:** koš (crate `trash`), trvale (po položkách, s průběhem), wipe (nuly, `fsync`, zkrácení, náhodné jméno, smazání; soubory s dalšími pevnými odkazy odmítne). Dialog upozorní, že na SSD a copy-on-write discích přepsání nemusí zasáhnout všechny kopie.
-- **Dialogy:** nový widget `Form` v `nearmc-ui` (texty, vstupy s historií, třístavové checkboxy, přepínače, řádky widgetů, oddělovače napojené na rámeček, tlačítka s `{ výchozím }`, zalamování). Horké klávesy `&` platí bez Alt, mimo vstupní pole.
-- **Úlohy:** víc operací naráz, okno průběhu se ukáže po 300 ms, `P` pauza, `N` na pozadí (ukazatel v příkazové řádce, `F12`), `Esc` se zeptá a mezitím operaci pozastaví. `F10` s běžící operací se zeptá, operace zruší a počká, až po sobě uklidí.
-- `Shift+F5`, `Shift+F6`, `Shift+F4`, `Alt+F6`, `Ctrl+A` (rozdílné hodnoty u více položek jako `[?]`, mění se jen změněné bity), `Alt+Del`, `F3` na adresáři.
-- CI: Linux (fmt, clippy, testy) a matice Windows + macOS (clippy, testy). Testů je 22 pro engine a 22 v aplikaci, včetně konfliktů, chyb, pauzy a přerušení.
+  - Windows and elsewhere: streaming block copy with progress. `CopyFileEx` would need `unsafe` FFI, so not for now.
+- **Metadata** (best effort, silently): `lchown` (otherwise at least the group), xattr including ACLs and SELinux, permissions, times with `utimensat` without following symlinks. Windows: times and “read-only”. Hard links within the tree via a (dev, ino) map, symlink cycles via a stack.
+- **Move:** `renameat2(RENAME_NOREPLACE)`, where missing a check + `rename`. Across disks file by file: copy + `fsync` + delete. Directories are merged, `remove_dir` only on an empty one. A case-only change works on Windows and macOS too.
+- **Conflicts:** Overwrite, Skip, Rename (`name (2).ext`), Append, Overwrite older, Cancel, always with “Apply to all”. **Errors:** Retry, Skip, Skip all, Cancel, plus fallbacks (trash → permanently, wipe of a hard link → just delete).
+- **Deletion:** trash (crate `trash`), permanently (item by item, with progress), wipe (zeros, `fsync`, truncate, random name, delete; refuses files with other hard links). The dialog warns that on SSDs and copy-on-write disks overwriting may not reach all copies.
+- **Dialogs:** a new `Form` widget in `nearmc-ui` (texts, inputs with history, tri-state checkboxes, radio buttons, widget rows, separators joined to the frame, buttons with `{ default }`, wrapping). `&` hotkeys work without Alt, outside input fields.
+- **Jobs:** several operations at once, the progress window appears after 300 ms, `P` pause, `N` to the background (indicator in the command line, `F12`), `Esc` asks and pauses the operation in the meantime. `F10` with a running operation asks, cancels the operations and waits until they clean up after themselves.
+- `Shift+F5`, `Shift+F6`, `Shift+F4`, `Alt+F6`, `Ctrl+A` (values that differ across several items shown as `[?]`, only changed bits are applied), `Alt+Del`, `F3` on a directory.
+- CI: Linux (fmt, clippy, tests) and a Windows + macOS matrix (clippy, tests). There are 22 tests for the engine and 22 in the application, including conflicts, errors, pause and interruption.
 
-**Fáze 5 (Prohlížeč, náhledy, info, strom) – hotovo v TUI (v0.5.0):**
-- **Crate `nearmc-viewer`** nezávislý na aplikaci: `Viewer` (stav a pohyb), `render` (kreslení do `Buffer`), `search`, `encoding`.
-- **Zdroj:** bloky po 64 KiB, LRU 64 bloků (4 MiB), poziční čtení. `memmap2` nejde kvůli `unsafe_code = forbid` a u souborů, které se mění, by stejně hrozil SIGBUS. Soubory s nulovou hlášenou velikostí (`/proc`, `/sys`) se čtou celé do 16 MiB. Změna velikosti nebo času zahodí mezipaměť.
-- **Řádky** se nehledají v celém souboru: od pozice se dohledá začátek řádku zpět (nejvýš 64 KiB), řádky delší se lámou. Pohyb, `End` a skok na procenta jsou proto okamžité i u souborů o velikosti GB.
-- **Kódování:** vlastní tabulky 128 znaků pro 10 jednobajtových kódování, vygenerované z kodeků Pythonu (CP852 a CP437 v `encoding_rs` nejsou). Odhad: BOM → UTF-16 podle rozložení nul → binární (NUL nebo víc než 2 % řídicích znaků, otevře se v hex) → platné UTF-8 → skóre podle písmen a řídicích znaků pro kandidáty.
-- **Hledání:** vzor se převede na varianty bajtů pro každý znak (velká a malá písmena v daném kódování), kandidáti přes `memchr`, okna po 1 MiB s přesahem pro hranice slov. Běží po časových dílech (15 ms na snímek) v hlavním vlákně, takže nepotřebuje zámky. 2 GB projde zhruba za čtvrt sekundy.
-- **Tail:** jednou za 500 ms se zkontroluje velikost a čas souboru. Když je vidět konec, pohled jde za ním.
-- **Postranní panely** (`app/sides.rs`): druhý panel může být místo souborů rychlý náhled, info nebo strom. Náhled adresáře spočítá velikost ve vlákně, info se obnovuje po 2 s (`fs4::statvfs`, `/proc/self/mountinfo`, `/proc/meminfo`). Strom načítá větve líně, souborový panel vedle jde za kurzorem a cíl kopie je adresář vybraný ve stromu.
-- **Zatím chybí:** výběr a kopírování textu z prohlížeče, regulární výrazy v hledání, víc oken prohlížeče najednou (FAR `Ctrl+F6`), info o paměti na Windows a macOS.
+**Phase 5 (Viewer, quick view, info, tree) – done in the TUI (v0.5.0):**
+- **Crate `nearmc-viewer`** independent of the application: `Viewer` (state and movement), `render` (drawing into a `Buffer`), `search`, `encoding`.
+- **Source:** 64 KiB blocks, LRU of 64 blocks (4 MiB), positional reads. `memmap2` is ruled out by `unsafe_code = forbid`, and for files that change it would risk SIGBUS anyway. Files with a reported size of zero (`/proc`, `/sys`) are read whole up to 16 MiB. A change of size or time discards the cache.
+- **Lines** are not searched through the whole file: from a position, the start of the line is found backwards (at most 64 KiB); longer lines are broken. Movement, `End` and jumping to a percentage are therefore instant even for GB-sized files.
+- **Encodings:** own 128-character tables for 10 single-byte encodings, generated from the Python codecs (CP852 and CP437 are not in `encoding_rs`). Detection: BOM → UTF-16 by the distribution of zeros → binary (NUL or more than 2 % control characters, opens in hex) → valid UTF-8 → a score by letters and control characters for the candidates.
+- **Search:** the pattern is turned into byte variants for each character (upper and lower case in the given encoding), candidates via `memchr`, 1 MiB windows with an overlap for word boundaries. It runs in time slices (15 ms per frame) on the main thread, so it needs no locks. 2 GB take roughly a quarter of a second.
+- **Tail:** every 500 ms the file's size and time are checked. When the end is visible, the view follows it.
+- **Side panels** (`app/sides.rs`): the other panel can show quick view, info or a tree instead of files. Quick view of a directory computes its size in a thread, info refreshes every 2 s (`fs4::statvfs`, `/proc/self/mountinfo`, `/proc/meminfo`). The tree loads branches lazily, the file panel next to it follows the cursor, and the copy target is the directory selected in the tree.
+- **Still missing:** selecting and copying text from the viewer, regular expressions in search, several viewer windows at once (FAR `Ctrl+F6`), memory info on Windows and macOS.
 
-**Fáze 6 (Hledání a pokročilé funkce) – hotovo v TUI (v0.6.0):**
-- **Crate `nearmc-find`** nezávislý na aplikaci: `Criteria` (maska, obsah, velikost, datum, volby průchodu), `Matcher` (text přes `Needle` z prohlížeče, nebo `regex::bytes`), `Search` (vlákno s `ignore::WalkParallel`, výsledky ve sdíleném `Vec` pod zámkem, čítače atomicky, `Drop` hledání zruší).
-- **Obsah:** první 1 MiB rozhodne o kódování (`encoding::detect`), pak se čte po 1 MiB s překryvem délky vzoru, řádky se počítají průběžně. Text v režimu „automaticky“ se hledá v odhadnutém kódování (binární soubory jako UTF-8), „všechna“ zkusí každé kódování s jiným zápisem. Regex pracuje po celých řádcích (blok se ořízne na posledním konci řádku, řádek nejvýš 8 MiB). Jiná kódování než UTF-8 se pro regex dekódují a pozice se přepočítají zpět na bajty.
-- `.gitignore` platí jako v ripgrepu jen v git repozitáři. `/proc`, `/sys` a `/dev` se přeskakují, pokud hledání nezačíná uvnitř.
-- **Výsledky** (`app/find.rs`): vrstva s vlastním widgetem `ListDialog` (seznam, stavové řádky, tlačítka), plní se při každém `poll`, čítače se překreslují po 150 ms. `F3` otevře prohlížeč s nálezem (`show_match`) a předá dotaz pro `Shift+F7`.
-- **Dočasný panel:** `Panel::temporary` (titulek) a položky pojmenované relativní cestou, takže `panel.path.join(name)` platí všude a operace fungují beze změny. Obnova místo čtení adresáře znovu načte metadata položek ve vlákně (`local::stat_all`), zmizelé vypadnou.
-- **Porovnání** (`app/compare.rs`): podle jména, velikosti a času v paměti, obsah po 1 MiB jako úloha (`ops::compare`) s oknem průběhu.
-- **Uživatelské menu** (`app/usermenu.rs`): `menu.toml` přes serde, podmenu jako vrstvy menu nad sebou (kaskádovitě), dotazy `%{…}` jako řada vstupních dialogů, příkaz přes `Request::Shell` v trvalém shellu.
-- **Zatím chybí:** uložení výsledků hledání do souboru, hledání v archivech (přijde s fází 7), porovnání podadresářů rekurzivně, úprava uživatelského menu přímo v menu (`Ins`/`Del` jako ve FARu), menu pro konkrétní adresář.
+**Phase 6 (Search and advanced features) – done in the TUI (v0.6.0):**
+- **Crate `nearmc-find`** independent of the application: `Criteria` (mask, content, size, date, walk options), `Matcher` (text via `Needle` from the viewer, or `regex::bytes`), `Search` (a thread with `ignore::WalkParallel`, results in a shared `Vec` behind a lock, atomic counters, `Drop` cancels the search).
+- **Content:** the first 1 MiB decides the encoding (`encoding::detect`), then it reads in 1 MiB chunks with an overlap of the pattern length, counting lines as it goes. Text in “Automatic” mode is searched in the detected encoding (binary files as UTF-8), “All” tries every encoding with a different representation. Regex works on whole lines (a block is trimmed at the last line end, a line at most 8 MiB). Encodings other than UTF-8 are decoded for regex and positions are mapped back to bytes.
+- `.gitignore` applies as in ripgrep, only inside a git repository. `/proc`, `/sys` and `/dev` are skipped unless the search starts inside them.
+- **Results** (`app/find.rs`): a layer with its own `ListDialog` widget (list, status lines, buttons), filled on every `poll`, counters redrawn every 150 ms. `F3` opens the viewer at the match (`show_match`) and passes the query on for `Shift+F7`.
+- **Temporary panel:** `Panel::temporary` (title) and entries named by relative path, so `panel.path.join(name)` holds everywhere and operations work unchanged. A refresh, instead of reading a directory, reloads the entries' metadata in a thread (`local::stat_all`); vanished ones drop out.
+- **Compare** (`app/compare.rs`): by name, size and time in memory, content in 1 MiB chunks as a job (`ops::compare`) with a progress window.
+- **User menu** (`app/usermenu.rs`): `menu.toml` via serde, submenus as menu layers stacked on top of each other (cascading), `%{…}` prompts as a series of input dialogs, the command via `Request::Shell` in the persistent shell.
+- **Still missing:** saving search results to a file, searching in archives (comes with phase 7), recursive comparison of subdirectories, editing the user menu right in the menu (`Ins`/`Del` as in FAR), a menu for a specific directory.
 
-**Fáze 7 (VFS – archivy a SFTP) – hotovo: archivy (v0.7.0), SFTP (v0.8.0):**
-- **Archivy, čtení a rozbalení – hotovo:** `nearmc-vfs/src/archive.rs`. Cesta `…/fotky.zip/2026/leden` se rozloží (`archive::split`) na soubor archivu a adresář uvnitř, takže panel, historie, `..` i titulek fungují beze změny. `LocalFs::read_dir` při neúspěchu zkusí archiv. Index členů (`HashMap` rodič → děti, implicitní adresáře, poslední záznam taru vyhrává) se drží v cache podle velikosti a času souboru.
-- Formáty: zip (`zip`, deflate a bzip2), tar plain/gzip (`flate2`)/xz (`lzma-rust2`)/zstd (`ruzstd`)/bzip2 (`bzip2` nad `libbz2-rs-sys`). Vše čistý Rust, žádný C kompilátor.
-- **Rozbalení** (`archive::extract`) jde přes `ops::Ctx`, takže průběh, pauza, zrušení, konflikty a chyby jsou stejné jako u kopie. Tar se čte jednou od začátku a vybraní členové se zapíšou cestou. Názvy s `..` se zahodí a nic se nezapíše přes symbolický odkaz. V aplikaci `app/archive.rs`: `F5` z archivu = rozbalení, `F3`/`Enter` = rozbalení do `$TMP/nearmc-<pid>` a prohlížeč s cestou z archivu (`Viewer::set_path`), zápisové operace hlásí „jen pro čtení“, shell běží v adresáři archivu, sleduje se soubor archivu.
-- **Vytváření a přidávání – hotovo:** `archive/pack.rs`. Nový archiv se píše do `.název.nearmc-part` vedle cíle a po `sync_all` ho nahradí přejmenováním. Přidání = nový zápis: zip převezme staré členy bez rozbalení (`raw_copy_file`), tar je znovu zapíše. Konflikty jmen se vyřeší před zápisem (`Ui::conflict`), přepsané staré členy se vynechají. Komprese: gzip a bzip2 výchozí úroveň, xz preset 6, zstd nejrychlejší (`ruzstd` jiné úrovně zatím nemá; běží ve vlákně za `io::pipe`, protože svůj vstup čte sám). V aplikaci `Shift+F1` (formulář s názvem, přípona určuje formát) a `F5` do panelu v archivu (`archive::pack` s adresářem uvnitř).
-- **SFTP – hotovo:** crate `nearmc-net`. Z uwterm-net zkopírované `ssh_config.rs` a `known_hosts.rs` (parking_lot nahrazen `std::sync::Mutex`), `session.rs` přepsaný: `Settings::plan` složí z configu řetěz `ProxyJump` (každý další skok jede v `direct-tcpip` kanálu předchozího), `Handler::check_server_key` ověří klíč a na neznámý se zeptá přes trait `Prompter`, přihlášení agent → klíče (heslo ke klíči přes `Prompter`) → heslo → keyboard-interactive. `remote.rs` je blokující fasáda: jeden tokio runtime pro celý proces, registr otevřených spojení podle jména, `Read`/`Write` nad soubory SFTP přes `block_on`.
-- V `nearmc-vfs`: `remote.rs` (cesty `sftp://jméno/cesta`, výpis, `mkdir_all`), `ops/remote.rs` s typem `Place` (lokální cesta nebo cesta na serveru), takže jedna implementace kopie, přesunu a mazání slouží stahování, nahrávání i přenosu mezi servery. Konflikty, chyby, pauza a průběh jdou přes stejný `Ctx` jako lokální operace. OpenSSH čte argumenty `SYMLINK` obráceně proti návrhu standardu, řídíme se OpenSSH.
-- V aplikaci `app/remote.rs`: `load` cesty na serveru bez spojení nejdřív připojí (vlákno, dotazy přes `Bg::HostKey`/`Bg::Secret` a odpovědní kanál; zavřený dialog = ne), menu umístění, dialog připojení, `..` z kořene serveru, směrování `F5`/`F6`/`F7`/`F8`/`F3`. Co potřebuje místní soubor (editor, spouštění, odkazy, práva, hledání, porovnání, balení), řekne, že na serveru zatím nejde. Sledování změn pro panel na serveru vypnuté (`Ctrl+R` obnoví).
-- Testy proti skutečnému OpenSSH: `nearmc-net` s feature `test-server` spustí `sshd -D` s dočasným klíčem a domovem na volném portu localhostu (bez `sshd` se test přeskočí): přihlášení klíčem, dotaz na klíč, změněný klíč, ProxyJump, operace se soubory, přenosy ve VFS i celá aplikace.
-- **Zbývá:** 7z, archiv v archivu, velikosti adresářů a hledání (`Alt+F7`) uvnitř archivu a na serveru, heslo k zašifrovanému zipu; na serveru `F4` (stáhnout, upravit, nahrát zpět), práva (`Ctrl+A`), odkazy, odpojení z menu, Pageant na Windows, `ProxyCommand`, certifikáty, přenos mezi archivem a serverem.
+**Phase 7 (VFS – archives and SFTP) – done: archives (v0.7.0), SFTP (v0.8.0):**
+- **Archives, reading and extraction – done:** `nearmc-vfs/src/archive.rs`. A path `…/fotky.zip/2026/leden` is split (`archive::split`) into the archive file and a directory inside, so the panel, history, `..` and the title work unchanged. `LocalFs::read_dir` tries an archive when it fails. The member index (`HashMap` parent → children, implicit directories, the last tar entry wins) is cached by the file's size and time.
+- Formats: zip (`zip`, deflate and bzip2), tar plain/gzip (`flate2`)/xz (`lzma-rust2`)/zstd (`ruzstd`)/bzip2 (`bzip2` over `libbz2-rs-sys`). All pure Rust, no C compiler.
+- **Extraction** (`archive::extract`) goes through `ops::Ctx`, so progress, pause, cancel, conflicts and errors are the same as for copying. A tar is read once from the start and the selected members are written as it goes. Names with `..` are dropped and nothing is written through a symbolic link. In the application, `app/archive.rs`: `F5` from an archive = extract, `F3`/`Enter` = extract into `$TMP/nearmc-<pid>` and open the viewer with the path from the archive (`Viewer::set_path`), write operations report “read-only”, the shell runs in the archive's directory, the archive file is watched.
+- **Creating and adding – done:** `archive/pack.rs`. A new archive is written to `.name.nearmc-part` next to the target and after `sync_all` replaces it by renaming. Adding = a fresh write: zip takes over the old members without extracting them (`raw_copy_file`), tar rewrites them. Name conflicts are resolved before writing (`Ui::conflict`), overwritten old members are left out. Compression: gzip and bzip2 at the default level, xz preset 6, zstd fastest (`ruzstd` has no other levels yet; it runs in a thread behind `io::pipe`, because it reads its input itself). In the application `Shift+F1` (a form with the name; the extension decides the format) and `F5` into a panel inside an archive (`archive::pack` with a directory inside).
+- **SFTP – done:** crate `nearmc-net`. `ssh_config.rs` and `known_hosts.rs` copied from uwterm-net (parking_lot replaced with `std::sync::Mutex`), `session.rs` rewritten: `Settings::plan` builds a `ProxyJump` chain from the config (each further hop runs in a `direct-tcpip` channel of the previous one), `Handler::check_server_key` verifies the key and asks about an unknown one via the `Prompter` trait, login agent → keys (key passphrase via `Prompter`) → password → keyboard-interactive. `remote.rs` is a blocking facade: one tokio runtime for the whole process, a registry of open connections by name, `Read`/`Write` over SFTP files via `block_on`.
+- In `nearmc-vfs`: `remote.rs` (paths `sftp://name/path`, listing, `mkdir_all`), `ops/remote.rs` with a `Place` type (local path or path on the server), so one implementation of copy, move and delete serves downloads, uploads and transfers between servers. Conflicts, errors, pause and progress go through the same `Ctx` as local operations. OpenSSH reads the `SYMLINK` arguments reversed compared to the draft standard; we follow OpenSSH.
+- In the application, `app/remote.rs`: `load` of a server path without a connection connects first (a thread, prompts via `Bg::HostKey`/`Bg::Secret` and a reply channel; a closed dialog = no), location menu, connect dialog, `..` from the server root, routing of `F5`/`F6`/`F7`/`F8`/`F3`. Whatever needs a local file (editor, running, links, permissions, search, compare, packing) says it is not supported on a server yet. Change watching for a panel on a server is off (`Ctrl+R` refreshes).
+- Tests against a real OpenSSH: `nearmc-net` with the `test-server` feature starts `sshd -D` with a temporary key and home on a free localhost port (without `sshd` the test is skipped): key login, key prompt, changed key, ProxyJump, file operations, transfers in the VFS and the whole application.
+- **Remaining:** 7z, archive in an archive, directory sizes and search (`Alt+F7`) inside archives and on servers, password for encrypted zip; on a server `F4` (download, edit, upload back), permissions (`Ctrl+A`), links, disconnecting from the menu, Pageant on Windows, `ProxyCommand`, certificates, transfers between an archive and a server.
 
-Z fáze 2 zbývá jen to, co terminál neumí: KeyBar podle držených modifikátorů a drag & drop přijdou s GPU frontendem.
+From phase 2 only what the terminal cannot do remains: the KeyBar following held modifiers and drag & drop will come with the GPU frontend.
 
-Zbývá z fází 1, 3 a 4: trvalý shell na Windows (ConPTY), fish a PowerShell, `CopyFileEx` s průběhem na Windows.
+Remaining from phases 1, 3 and 4: a persistent shell on Windows (ConPTY), fish and PowerShell, `CopyFileEx` with progress on Windows.
 
-### Fáze 0: Research a technický PoC (≈2 týdny), rozhodne se go/no-go
-- Prostudovat FAR3 (nápovědu jako specifikaci, `far/` zdrojáky) a sepsat `docs/keymap.md` s platformovými poznámkami.
-- **Spike 1:** zkopírovat renderer z uwterm, odpojit ho od `ScreenSnapshot`, vykreslit ratatui Buffer s rámečky ve winit okně na Linuxu, Windows a macOS.
-- **Spike 2:** test klávesnice: česká klávesnice, Option na macu, kolize s desktopovým prostředím.
-- **Spike 3:** vizuální prototyp: stejná obrazovka v pěti stylech čar (bod 5) na GPU i v TUI, výběr výchozího stylu.
-- **Výstup:** potvrzená architektura a vybraný výchozí vizuální styl.
+### Phase 0: Research and technical PoC (≈2 weeks), go/no-go decision
+- Study FAR3 (help as the specification, `far/` sources) and write `docs/keymap.md` with platform notes.
+- **Spike 1:** copy the renderer from uwterm, detach it from `ScreenSnapshot`, render a ratatui Buffer with frames in a winit window on Linux, Windows and macOS.
+- **Spike 2:** keyboard test: Czech keyboard, Option on the Mac, collisions with the desktop environment.
+- **Spike 3:** visual prototype: the same screen in five line styles (section 5) on the GPU and in the TUI, choice of the default style.
+- **Outcome:** a confirmed architecture and a chosen default visual style.
 
-### Fáze 1: Kostra (≈2–3 týdny)
-- Workspace se stejnými lints a profily jako uwterm.
-- CI matice: build a testy na Linuxu, Windows a macOS.
-- `core`, `ui`, `app`, `config`, `desktop`, async `Vfs` s providery `local` a `memory`.
-- Dva panely, navigace šipkami, lynx-like ←/→, návrat do rodiče na původní adresář, `Tab`, `Ctrl+R`, `F10`, resize, HiDPI.
-- **Výstup:** spustitelný prohlížeč adresářů na třech OS.
+### Phase 1: Skeleton (≈2–3 weeks)
+- Workspace with the same lints and profiles as uwterm.
+- CI matrix: build and tests on Linux, Windows and macOS.
+- `core`, `ui`, `app`, `config`, `desktop`, async `Vfs` with `local` and `memory` providers.
+- Two panels, arrow navigation, lynx-like ←/→, returning to the parent lands on the original directory, `Tab`, `Ctrl+R`, `F10`, resize, HiDPI.
+- **Outcome:** a runnable directory browser on three OSes.
 
-### Fáze 2: Plnohodnotné panely (≈3 týdny)
-- Entry se všemi atributy platformy; obří adresáře se načítají na pozadí a `stat` se volá lazy.
-- Režimy zobrazení (`Ctrl+1…0`) se sloupci z configu.
-- Řazení (`Ctrl+F3…`) včetně přirozeného, adresáře nahoře.
-- Zvýrazňování podle masek a atributů, ikony typů souborů, výchozí téma (moderní styl).
-- Zkracování jmen jako FAR (`}`), správná šířka Unicode znaků.
-- Výběr (`Ins`, `Shift+šipky`, `+`, `-`, `*`), počet a součet velikostí ve stavovém řádku.
-- **Rychlé hledání `Alt+písmeno`.**
-- `Alt+F1/F2` s platformovými zdroji, historie, zkratky adresářů, filtr, skryté soubory.
-- Sledování změn (`notify`) s debounce.
-- Mini-status pod panelem.
-- KeyBar reagující na držené modifikátory, myš, drag & drop.
-- **Výstup:** navigace na úrovni FARu.
+### Phase 2: Full-featured panels (≈3 weeks)
+- Entry with all platform attributes; huge directories load in the background and `stat` is called lazily.
+- View modes (`Ctrl+1…0`) with columns from the config.
+- Sorting (`Ctrl+F3…`) including natural, directories first.
+- Highlighting by masks and attributes, file type icons, default theme (modern style).
+- Name shortening as in FAR (`}`), correct Unicode character width.
+- Selection (`Ins`, `Shift+arrows`, `+`, `-`, `*`), count and total size in the status line.
+- **Quick search `Alt+letter`.**
+- `Alt+F1/F2` with platform sources, history, directory shortcuts, filter, hidden files.
+- Change watching (`notify`) with debounce.
+- Mini status below the panel.
+- KeyBar reacting to held modifiers, mouse, drag & drop.
+- **Outcome:** FAR-level navigation.
 
-### Fáze 3: Příkazová řádka a vestavěný terminál (≈3 týdny)
-- Příkazová řádka s promptem, editací, historií (fuzzy přes nucleo) a vkládáním jmen a cest.
-- **`Ctrl+O` = skutečný terminál** (nakonec bez kódu z `uwterm`: emulaci dělá sám terminál, nearmc jen předává bajty):
-  - persistentní shell v PTY;
-  - synchronizace adresáře shell ↔ panel přes prompt hook (bash, zsh, fish, pwsh);
-  - interaktivní programy běží uvnitř.
-- `cd` z příkazové řádky mění adresář panelu.
-- Asociace souborů (maska → příkaz pro Enter, F3, F4), jinak systémový opener.
-- F3 a F4 zatím volají externí programy.
-- **Výstup: MVP.**
+### Phase 3: Command line and built-in terminal (≈3 weeks)
+- Command line with a prompt, editing, history (fuzzy via nucleo) and inserting names and paths.
+- **`Ctrl+O` = a real terminal** (in the end without code from `uwterm`: the terminal itself does the emulation, nearmc only passes bytes through):
+  - persistent shell in a PTY;
+  - shell ↔ panel directory synchronization via a prompt hook (bash, zsh, fish, pwsh);
+  - interactive programs run inside.
+- `cd` from the command line changes the panel's directory.
+- File associations (mask → command for Enter, F3, F4), otherwise the system opener.
+- F3 and F4 call external programs for now.
+- **Outcome: MVP.**
 
-### Fáze 4: Souborové operace (≈4 týdny)
-- Widgety dialogů ve stylu FARu (input s historií, checkbox, radio, tlačítka, `Tab` / `Shift+Tab`).
-- **Job engine:** progress (aktuální soubor i celek, rychlost, ETA), pauza, zrušení, běh na pozadí.
-- **F5 kopie:**
-  - zachová práva, vlastníka (pokud jde), časy a xattr;
-  - umí sparse soubory;
-  - použije platformovou rychlou kopii (reflink, clonefile, CopyFileEx);
-  - symlinky kopíruje jako linky, nebo jejich cíle;
-  - zachová hardlinky ve stromu;
-  - detekuje kopírování do sebe sama.
-- **F6 přesun:** `rename` na stejném FS, jinak kopie + mazání. Přejmenování s `RENAME_NOREPLACE`. Zdroj se nikdy nemaže před ověřeným dokončením kopie.
-- **Konflikty:** Přepsat / Přeskočit / Přejmenovat / Připojit / Přepsat starší, vždy s volbou „pro všechny“.
-- **Chyby:** Opakovat / Přeskočit / Přeskočit vše / Zrušit.
-- **Mazání:** F8 do koše, `Shift+Del` trvale, `Alt+Del` wipe.
-- `F7`, `Shift+F5`, `Shift+F6`, `Shift+F4`, `Alt+F6`, `Ctrl+A`, velikost adresáře.
-- Integrační testy na každém OS v CI.
-- **Výstup:** plnohodnotný správce souborů.
+### Phase 4: File operations (≈4 weeks)
+- FAR-style dialog widgets (input with history, checkbox, radio, buttons, `Tab` / `Shift+Tab`).
+- **Job engine:** progress (current file and total, speed, ETA), pause, cancel, running in the background.
+- **F5 copy:**
+  - preserves permissions, owner (where possible), times and xattr;
+  - handles sparse files;
+  - uses the platform fast copy (reflink, clonefile, CopyFileEx);
+  - copies symlinks as links, or their targets;
+  - preserves hardlinks within the tree;
+  - detects copying into itself.
+- **F6 move:** `rename` on the same FS, otherwise copy + delete. Rename with `RENAME_NOREPLACE`. The source is never deleted before the copy has verifiably completed.
+- **Conflicts:** Overwrite / Skip / Rename / Append / Overwrite older, always with an “apply to all” option.
+- **Errors:** Retry / Skip / Skip all / Cancel.
+- **Deletion:** F8 to trash, `Shift+Del` permanently, `Alt+Del` wipe.
+- `F7`, `Shift+F5`, `Shift+F6`, `Shift+F4`, `Alt+F6`, `Ctrl+A`, directory size.
+- Integration tests on every OS in CI.
+- **Outcome:** a full-featured file manager.
 
-### Fáze 5: Prohlížeč, náhledy, info, strom (≈3 týdny)
-- **Interní F3:**
-  - text a hex režim, zalamování;
-  - kódování (UTF-8, CP1250, ISO-8859-2…) s autodetekcí;
-  - hledání včetně hex;
-  - skok na pozici;
-  - soubory o velikosti GB;
-  - sledování rostoucího souboru (tail).
-- `Ctrl+Q` rychlý náhled, `Ctrl+L` info panel (FS, volné místo, mount), `Ctrl+T` strom.
+### Phase 5: Viewer, quick view, info, tree (≈3 weeks)
+- **Internal F3:**
+  - text and hex mode, wrapping;
+  - encodings (UTF-8, CP1250, ISO-8859-2…) with autodetection;
+  - search including hex;
+  - jump to a position;
+  - GB-sized files;
+  - following a growing file (tail).
+- `Ctrl+Q` quick view, `Ctrl+L` info panel (FS, free space, mount), `Ctrl+T` tree.
 
-### Fáze 6: Hledání a pokročilé funkce (≈3 týdny)
-- `Alt+F7`: maska, obsah (text, regex, kódování), velikost, datum, `.gitignore`, paralelně. Výsledky v **dočasném panelu**.
-- Porovnání adresářů.
-- Uživatelské menu (`F2`) s makry `%f`, `%d`, `%s`…
+### Phase 6: Search and advanced features (≈3 weeks)
+- `Alt+F7`: mask, content (text, regex, encoding), size, date, `.gitignore`, in parallel. Results in a **temporary panel**.
+- Directory comparison.
+- User menu (`F2`) with macros `%f`, `%d`, `%s`…
 
-### Fáze 7: VFS – SFTP a archivy (≈3–4 týdny)
-- SFTP (kód zkopírovaný z `uwterm-net`: ssh_config, known_hosts, ProxyJump), uložené záložky v `Alt+F1`.
-- Archivy jako adresáře: zip, tar.(gz|xz|zst|bz2), 7z. Nejdřív čtení a rozbalení, pak vytváření (`Shift+F1`) a přidávání.
-- Kopírování mezi libovolnými VFS přes jednotné streamy.
+### Phase 7: VFS – SFTP and archives (≈3–4 weeks)
+- SFTP (code copied from `uwterm-net`: ssh_config, known_hosts, ProxyJump), saved bookmarks in `Alt+F1`.
+- Archives as directories: zip, tar.(gz|xz|zst|bz2), 7z. First reading and extraction, then creating (`Shift+F1`) and adding.
+- Copying between any VFSes through uniform streams.
 
-### Fáze 8: Konfigurace, témata, i18n (≈2 týdny)
-- F9 Options s okamžitým uložením, keymap profily.
-- Témata = styl čar + paleta (bod 5). Styly: moderní (výchozí), minimalistický, tučný, okrajový, FAR klasik. Palety: tmavá, světlá, FAR modrá, MC, Dracula. Úprava témat v F9.
-- Perzistence historií a stavu panelů mezi spuštěními.
-- Čeština a angličtina.
+### Phase 8: Configuration, themes, i18n (≈2 weeks)
+- F9 Options with immediate saving, keymap profiles.
+- Themes = line style + palette (section 5). Styles: modern (default), minimalist, bold, edge, FAR classic. Palettes: dark, light, FAR blue, MC, Dracula. Theme editing in F9.
+- Persisting histories and panel state between runs.
+- Czech and English.
 
-Hotovo (rozpracované pro 0.9.0):
-- Palety MC a Dracula; nastavení z F9 se ukládá hned.
-- `state.toml` vedle `config.toml`: historie příkazů, adresářů a dialogů, aktivní panel, adresář pravého panelu.
-- i18n bez katalogů: každý text je v kódu dvakrát, `t!("česky", "in English")` a `tf!` pro formátování (nearmc-core `i18n`). Překlad tak nemůže chybět ani zastarat. Jazyk z configu (`auto` podle `LANG`/`LC_*`, `cs`, `en`), přepínání v F9 za běhu. Názvy výchozích režimů se překládají jen při zobrazení, v configu zůstávají jako data. Test `tests/english.rs` projde obrazovky v angličtině a hlídá, že na nich není čeština.
+Done (in progress for 0.9.0):
+- MC and Dracula palettes; settings from F9 are saved immediately.
+- `state.toml` next to `config.toml`: command, directory and dialog history, active panel, right panel's directory.
+- i18n without catalogs: every text is in the code twice, `t!("česky", "in English")` and `tf!` for formatting (nearmc-core `i18n`). So a translation can neither be missing nor go stale. Language from the config (`auto` by `LANG`/`LC_*`, `cs`, `en`), switchable in F9 at runtime. The names of the default modes are translated only when displayed; in the config they stay as data. The test `tests/english.rs` walks through the screens in English and checks that there is no Czech on them.
 
-- Profily kláves FAR a MC (`keymap.rs`): tabulka akcí s názvy pro config, klávesy jako `Stroke` (Shift u znaků je ve velikosti písmene), dvouklávesové příkazy (`Ctrl+X d`), změny v `[keys]` (prázdná akce klávesu uvolní). Dialogy, prohlížeč a základní pohyb v mapě nejsou. Klávesy, které píšou do příkazové řádky (znaky, Del, Backspace), platí jako příkazy jen při prázdné řádce. Nápověda F1 končí vygenerovaným seznamem platných kláves.
+- FAR and MC key profiles (`keymap.rs`): an action table with names for the config, keys as `Stroke` (Shift on characters is in the letter case), two-key commands (`Ctrl+X d`), changes in `[keys]` (an empty action frees the key). Dialogs, the viewer and basic movement are not in the map. Keys that type into the command line (characters, Del, Backspace) count as commands only when the line is empty. The F1 help ends with a generated list of the current keys.
 
-- Úprava barev palety v F9: tabulka 44 rolí (`Palette::ROLES`, `get`/`set` podle jména), změny v `[colors.<paleta>]` se kladou na vlastní barvy palety, takže každá paleta má svoje. Menu ukazuje vzorek barvy.
+- Editing palette colors in F9: a table of 44 roles (`Palette::ROLES`, `get`/`set` by name), changes in `[colors.<palette>]` are laid over the palette's own colors, so each palette has its own. The menu shows a color sample.
 
-Fáze 8 je hotová.
+Phase 8 is done.
 
-### Fáze 9: GPU frontend `nearmc-desktop` (≈3 týdny)
-- Terminálový frontend je hotový jako první (viz „Změna pořadí“).
-- Renderer zkopírovaný z uwterm (wgpu, glyph atlas, instancované quady), winit okno na Linuxu, Windows a macOS.
-- Vektorové rámečky, plynulé scrollování, HiDPI, úplné klávesové události (držené modifikátory pro KeyBar).
+### Phase 9: GPU frontend `nearmc-desktop` (≈3 weeks)
+- The terminal frontend is done first (see “Changed order”).
+- Renderer copied from uwterm (wgpu, glyph atlas, instanced quads), winit window on Linux, Windows and macOS.
+- Vector frames, smooth scrolling, HiDPI, complete key events (held modifiers for the KeyBar).
 
-**Stav:**
-- [x] Crate `nearmc-desktop`: atlas a fonty z uwterm. Renderer je jednodušší a každý snímek se staví z mřížky buněk aplikace (stejný `Buffer` jako v terminálu).
-- [x] Rámečky a bloky (`─│┌╔╭█▀…`) se kreslí přesně na velikost buňky a navazují bez mezer v každém písmu.
-- [x] winit okno: klávesy podle fyzických kláves (Ctrl+číslice na české klávesnici, Ctrl+písmeno na azbuce), myš, kolečko, HiDPI, probouzení z vláken na pozadí.
-- [x] Testy bez okna: vykreslení do textury a kontrola pixelů (Linux llvmpipe, Windows DX12).
-- [x] Zabudovaný terminál: emulátor `alacritty_terminal` nad dlouho žijícím shellem z `nearmc-shell`. `Ctrl+O` ukáže uživatelskou obrazovku, příkazy z panelů běží v ní a po skončení se vrátí panely. Výstup teče do emulátoru i při zobrazených panelech.
-- [x] `nearmc-shell` umí na Windows PowerShell (7, jinak 5) a cmd: značka výzvy prochází přes ConPTY (jde dřív než text kolem ní), konec procesu se pozná i bez zavřeného výstupu.
-- [x] F4 bez `$EDITOR`: na Windows Poznámkový blok, jinde mcedit nebo nano v terminálu okna.
-- [x] Výběr textu v terminálu myší (tažení, dvojklik slovo, trojklik řádek), kopírování `Ctrl+Shift+C`, `Ctrl+Ins` a `Ctrl+C` při výběru, vkládání `Ctrl+Shift+V`, `Shift+Ins`, pravým tlačítkem (bez výběru) a prostředním. Programům, které chtějí myš (mc, htop), jdou kliky jim; výběr pak se `Shift`. V panelech `Ctrl+V` a `Shift+Ins` vkládají do příkazové řádky.
-- [x] Volba shellu: `shell` v config.toml a F9 → Shell (nalezené shelly, „Jiný…“). Platí pro okno i terminál a změna platí hned.
-- [x] Plynulé scrollování v okně: seznamy panelů a obrazovka shellu (kolečko, historie) dojedou na místo. Touchpad se sčítá po řádcích. Vypíná se `smooth_scroll = false`.
-- [x] KeyBar podle držených modifikátorů (okno): popisky F1–F10 pro Alt, Ctrl a Shift se berou z mapy kláves, takže platí i změny v `[keys]`. Klik na KeyBar s drženým modifikátorem provede tu kombinaci. V terminálu zůstávají popisky bez modifikátorů: samotný stisk modifikátoru hlásí jen terminály s protokolem kitty.
-- [x] Písmo okna: `[font]` v config.toml (family, size, line_height). F9 → Písmo nabízí nainstalovaná monospace písma, F9 → Velikost písma. Ctrl+= / Ctrl+- a Ctrl+kolečko mění velikost a ukládají ji. Položky ukazuje jen okno.
-- [x] Binárky okna v Releases: každý archiv obsahuje `nearmc` i `nearmc-desktop`. Na Linuxu je okno sestavené na Ubuntu 22.04 (glibc 2.35), protože X11, Wayland a Vulkan načítá za běhu a statický musl to neumí. Na macOS je univerzální binárka přes lipo.
+**Status:**
+- [x] Crate `nearmc-desktop`: atlas and fonts from uwterm. The renderer is simpler and every frame is built from the application's cell grid (the same `Buffer` as in the terminal).
+- [x] Frames and blocks (`─│┌╔╭█▀…`) are drawn exactly to the cell size and join without gaps in every font.
+- [x] winit window: keys by physical key (Ctrl+digit on the Czech keyboard, Ctrl+letter on Cyrillic), mouse, wheel, HiDPI, waking up from background threads.
+- [x] Windowless tests: rendering into a texture and checking pixels (Linux llvmpipe, Windows DX12).
+- [x] Built-in terminal: the `alacritty_terminal` emulator over the long-lived shell from `nearmc-shell`. `Ctrl+O` shows the user screen, commands from the panels run in it and the panels come back when they finish. Output flows into the emulator even while the panels are shown.
+- [x] `nearmc-shell` supports PowerShell (7, otherwise 5) and cmd on Windows: the prompt marker passes through ConPTY (it comes before the text around it), the end of a process is detected even without a closed output.
+- [x] F4 without `$EDITOR`: Notepad on Windows, elsewhere mcedit or nano in the window's terminal.
+- [x] Selecting text in the terminal with the mouse (drag, double click for a word, triple click for a line), copying with `Ctrl+Shift+C`, `Ctrl+Ins` and `Ctrl+C` when there is a selection, pasting with `Ctrl+Shift+V`, `Shift+Ins`, the right button (without a selection) and the middle button. Programs that want the mouse (mc, htop) get the clicks; selecting then needs `Shift`. In the panels, `Ctrl+V` and `Shift+Ins` paste into the command line.
+- [x] Shell choice: `shell` in config.toml and F9 → Shell (detected shells, “Other…”). Applies to both the window and the terminal, and a change takes effect at once.
+- [x] Smooth scrolling in the window: panel lists and the shell screen (wheel, history) glide into place. Touchpad input is accumulated by rows. Turned off with `smooth_scroll = false`.
+- [x] KeyBar following held modifiers (window): the F1–F10 labels for Alt, Ctrl and Shift come from the keymap, so changes in `[keys]` apply too. A click on the KeyBar with a modifier held performs that combination. In the terminal the labels stay without modifiers: a press of a modifier alone is reported only by terminals with the kitty protocol.
+- [x] Window font: `[font]` in config.toml (family, size, line_height). F9 → Font offers the installed monospace fonts, F9 → Font size. Ctrl+= / Ctrl+- and Ctrl+wheel change the size and save it. Only the window shows these items.
+- [x] Window binaries in Releases: every archive contains both `nearmc` and `nearmc-desktop`. On Linux the window is built on Ubuntu 22.04 (glibc 2.35), because it loads X11, Wayland and Vulkan at runtime, which static musl cannot do. On macOS it is a universal binary via lipo.
 
-### Fáze 10: Editor a pluginy
-- Interní editor (`ropey`): undo/redo, bloky, hledání a nahrazení, kódování, konce řádků, klávesy podle FAR editoru. Volitelně zvýraznění syntaxe.
-- **Pluginy, krok 1: v Rustu, zakompilované** (crate `nearmc-plugins`):
-  - traity `Command`, `VfsProvider`, `Column`, `Hook` (změna adresáře, před a po operaci);
-  - pluginy jsou crates ve workspace, zapínají se cargo features a registrují při startu;
-  - plná rychlost, žádná hranice API, žádný `unsafe`; vlastní funkce (archivy, SFTP, git sloupec) se píšou rovnou takhle;
-  - `F11` menu pluginů.
-- **Pluginy, krok 2 (volitelně, až bude poptávka po cizích pluginech): WASM** přes `wasmtime`:
-  - stejné traity zpřístupněné přes WIT (component model), plugin v Rustu, C/C++, Go, Zigu…;
-  - sandbox s oprávněními potvrzovanými uživatelem, pád pluginu neshodí aplikaci, jeden `.wasm` pro všechny OS;
-  - cena: ~10–15 MB a složitost wasmtime, režie na hranici, údržba WIT API.
-- **Nativní dynamické pluginy (`.so`/`.dll`) ne:** Rust nemá stabilní ABI (plugin by musel být přeložený stejnou verzí kompilátoru), načítání vyžaduje `unsafe` (zakázaný) a pád pluginu shodí celý program.
-- Lua ani jiný skriptovací jazyk se nepoužije.
+### Phase 10: Editor and plugins
+- Internal editor (`ropey`): undo/redo, blocks, search and replace, encodings, line endings, keys following the FAR editor. Optional syntax highlighting.
+- **Plugins, step 1: in Rust, compiled in** (crate `nearmc-plugins`):
+  - traits `Command`, `VfsProvider`, `Column`, `Hook` (directory change, before and after an operation);
+  - plugins are crates in the workspace, enabled by cargo features and registered at startup;
+  - full speed, no API boundary, no `unsafe`; our own features (archives, SFTP, git column) are written this way directly;
+  - `F11` plugin menu.
+- **Plugins, step 2 (optional, once there is demand for third-party plugins): WASM** via `wasmtime`:
+  - the same traits exposed through WIT (component model), plugins in Rust, C/C++, Go, Zig…;
+  - a sandbox with permissions confirmed by the user, a plugin crash does not bring down the application, one `.wasm` for all OSes;
+  - cost: ~10–15 MB and the complexity of wasmtime, overhead at the boundary, maintaining the WIT API.
+- **No native dynamic plugins (`.so`/`.dll`):** Rust has no stable ABI (a plugin would have to be built with the same compiler version), loading requires `unsafe` (forbidden) and a plugin crash takes down the whole program.
+- Neither Lua nor any other scripting language will be used.
 
-### Fáze 11: Distribuce
+### Phase 11: Distribution
 - **Linux:** AppImage, deb, rpm, AUR, Flatpak.
-- **Windows:** exe se samoinstalací (inspirace uwterm), winget.
-- **macOS:** `.app` v dmg, podepsané a notarizované, Homebrew cask.
+- **Windows:** self-installing exe (inspired by uwterm), winget.
+- **macOS:** `.app` in a dmg, signed and notarized, Homebrew cask.
 
-### Milníky
+### Milestones
 
-| Milník | Fáze | Orientačně |
+| Milestone | Phase | Roughly |
 |---|---|---|
-| PoC na 3 OS | 0 | ~2 týdny |
-| MVP | 1–3 | ~10 týdnů |
-| Plnohodnotný správce souborů (v0.1) | 4 | ~14 týdnů |
-| v0.5 (prohlížeč souborů, hledání) | 5–6 | ~20 týdnů |
-| v1.0 | 7–11 | ~32 týdnů |
+| PoC on 3 OSes | 0 | ~2 weeks |
+| MVP | 1–3 | ~10 weeks |
+| Full-featured file manager (v0.1) | 4 | ~14 weeks |
+| v0.5 (file viewer, search) | 5–6 | ~20 weeks |
+| v1.0 | 7–11 | ~32 weeks |
 
 ---
 
-## 9. Testování a kvalita
+## 9. Testing and quality
 
-- **Lints jako v uwterm:** `unsafe_code = forbid`, `clippy::all = deny`, `pedantic = warn`, `unwrap_used` / `expect_used = deny`.
-- **Core:** unit testy a `proptest` pro řazení, masky, rychlé hledání a výběr.
-- **UI:** snapshot testy (`insta` + ratatui `TestBackend`) každé obrazovky a dialogu.
-- **Renderer:** headless pixelové testy na GPU (inspirace `uwterm-renderer/tests/headless.rs`), včetně rámečků a všech stylů.
-- **Klávesy:** testy mapování pro každý profil, česká klávesnice, macOS Option.
-- **Operace:** integrační testy na skutečném FS v CI na všech třech OS. Přerušení uprostřed, zachování atributů, jména s neplatným UTF-8, symlink smyčky, chybějící práva.
-- **SFTP:** integrační testy proti loopback SFTP serveru (inspirace testy v uwterm-net).
-- **Výkon:** `criterion` benchmarky (načtení a seřazení 100 000+ položek, vykreslení snímku).
-- **Ručně před vydáním:** testovací matice (Linux X11/Wayland, Windows 11, macOS, terminály pro TUI).
-
----
-
-## 10. Rizika
-
-1. **Rozsah:** 3 platformy krát hodně funkcí. Pořadí: Linux první, Windows a macOS v CI od fáze 1, ladění později. Editor, VFS a pluginy až po kvalitním v0.1.
-2. **Správnost kopírování a přesunu:** riziko ztráty dat. Hodně testů, `RENAME_NOREPLACE`, zdroj se nemaže před ověřením.
-3. **Klávesnice:** česká klávesnice, macOS Option, kolize s desktopovým prostředím, legacy terminály. Řešení: profily, záložní zkratky, diagnostika.
-4. **Stroje bez GPU:** wgpu umí softwarový adaptér (llvmpipe/lavapipe na Linuxu, WARP na Windows), poslední záchrana je TUI frontend.
-5. **Persistentní shell:** synchronizace adresáře přes prompt hooky se liší podle shellu (bash, zsh, fish, pwsh). Nepodporovaný shell spadne zpět na jednorázové spouštění příkazů.
+- **Lints as in uwterm:** `unsafe_code = forbid`, `clippy::all = deny`, `pedantic = warn`, `unwrap_used` / `expect_used = deny`.
+- **Core:** unit tests and `proptest` for sorting, masks, quick search and selection.
+- **UI:** snapshot tests (`insta` + ratatui `TestBackend`) of every screen and dialog.
+- **Renderer:** headless pixel tests on the GPU (inspired by `uwterm-renderer/tests/headless.rs`), including frames and all styles.
+- **Keys:** mapping tests for every profile, Czech keyboard, macOS Option.
+- **Operations:** integration tests on a real FS in CI on all three OSes. Interruption midway, attribute preservation, names with invalid UTF-8, symlink loops, missing permissions.
+- **SFTP:** integration tests against a loopback SFTP server (inspired by the tests in uwterm-net).
+- **Performance:** `criterion` benchmarks (loading and sorting 100,000+ entries, rendering a frame).
+- **Manually before a release:** a test matrix (Linux X11/Wayland, Windows 11, macOS, terminals for the TUI).
 
 ---
 
-## 11. Rozhodnutí a otevřené otázky
+## 10. Risks
 
-**Rozhodnuto:**
+1. **Scope:** 3 platforms times a lot of features. Order: Linux first, Windows and macOS in CI from phase 1, polishing later. Editor, VFS and plugins only after a solid v0.1.
+2. **Correctness of copy and move:** risk of data loss. Lots of tests, `RENAME_NOREPLACE`, the source is not deleted before verification.
+3. **Keyboard:** Czech keyboard, macOS Option, collisions with the desktop environment, legacy terminals. Solution: profiles, fallback shortcuts, diagnostics.
+4. **Machines without a GPU:** wgpu has a software adapter (llvmpipe/lavapipe on Linux, WARP on Windows); the last resort is the TUI frontend.
+5. **Persistent shell:** directory synchronization via prompt hooks differs per shell (bash, zsh, fish, pwsh). An unsupported shell falls back to running commands one at a time.
+
+---
+
+## 11. Decisions and open questions
+
+**Decided:**
 - Rust.
-- Inspirace FARem 3 (ne far2l), kód se nepřebírá.
-- Ovládání blíž FARu, lynx-like pohyb z MC.
-- Samostatný projekt bez vazby na uwterm. Z uwterm jen inspirace a jednorázové kopírování kódu (GPU renderer, terminál, SFTP), žádný sdílený crate.
-- Rozložení FARu s moderním vykreslením, FAR klasik (dvojité čáry, modrá) jako volitelné téma.
-- Cíle: Linux, Windows, macOS. Webová verze (WASM) se nedělá.
-- Pluginy: nejdřív zakompilované v Rustu přes traity, WASM (wasmtime) až pro cizí pluginy; nativní `.so` a Lua ne.
-- Vývoj ve WSL v normálním terminálu: terminálový frontend první, GPU frontend potom.
-- `Vfs` je synchronní trait volaný z worker vláken.
+- Inspired by FAR 3 (not far2l), no code taken over.
+- Controls closer to FAR, lynx-like movement from MC.
+- A standalone project with no link to uwterm. From uwterm only inspiration and a one-time copy of code (GPU renderer, terminal, SFTP), no shared crate.
+- The FAR layout with modern rendering, FAR classic (double lines, blue) as an optional theme.
+- Targets: Linux, Windows, macOS. There will be no web version (WASM).
+- Plugins: first compiled in, in Rust via traits; WASM (wasmtime) only for third-party plugins; no native `.so` and no Lua.
+- Development in WSL in a normal terminal: terminal frontend first, GPU frontend after.
+- `Vfs` is a synchronous trait called from worker threads.
 
-**Otevřené otázky (s doporučením):**
-1. **Výchozí styl čar:** doporučen moderní (tenké linky, zaoblené rohy, ikony). Finálně se vybere podle prototypu ve fázi 0.
-2. **Výchozí paleta:** doporučena tmavá moderní, FAR modrá jako alternativa.
-3. **Kitty keyboard protocol ve Windows Terminalu:** ověřit (`nearmc --keys` vypíše „Kitty keyboard protocol: ano/ne“); bez něj nefungují `Ctrl+1`, `Ctrl+3` a `Ctrl+Enter`.
+**Open questions (with a recommendation):**
+1. **Default line style:** modern recommended (thin lines, rounded corners, icons). The final choice follows the prototype in phase 0.
+2. **Default palette:** dark modern recommended, FAR blue as an alternative.
+3. **Kitty keyboard protocol in Windows Terminal:** to verify (`nearmc --keys` prints “Kitty keyboard protocol: yes/no”); without it `Ctrl+1`, `Ctrl+3` and `Ctrl+Enter` do not work.
