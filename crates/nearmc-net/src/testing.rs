@@ -52,8 +52,11 @@ pub fn server() -> Option<Server> {
     let sshd = ["/usr/sbin/sshd", "/usr/local/sbin/sshd"].into_iter().find(|p| Path::new(p).exists())?;
     Command::new("ssh-keygen").arg("-?").stderr(Stdio::null()).stdout(Stdio::null()).status().ok()?;
     let dir = tempfile::tempdir().unwrap();
-    let home = dir.path().join("home");
-    let data = dir.path().join("data");
+    // The server reports canonical paths: on macOS the temporary directory
+    // is under `/var`, a link to `/private/var`.
+    let base = dir.path().canonicalize().unwrap();
+    let home = base.join("home");
+    let data = base.join("data");
     std::fs::create_dir_all(home.join(".ssh")).unwrap();
     std::fs::create_dir_all(&data).unwrap();
     keygen(&dir.path().join("host_key"));

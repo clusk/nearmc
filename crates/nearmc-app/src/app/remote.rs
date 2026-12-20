@@ -305,7 +305,8 @@ mod tests {
         app.load(1, remote_dir.clone(), None);
         settle(&mut app);
         assert_eq!(names(&app, 1), ["vzdálený.txt"]);
-        assert!(screen(&mut app).contains("sftp://"));
+        // (The title may be shortened: temporary directories have long paths.)
+        assert!(is_remote(&app.panel(1).path) && screen(&mut app).contains("vzdálený.txt"));
 
         // F5 from the local panel uploads.
         focus(&mut app, "místní.txt");
