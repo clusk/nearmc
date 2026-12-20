@@ -27,6 +27,8 @@ pub struct State {
     /// roots, archive names.
     pub targets: Vec<String>,
     pub searches: Vec<String>,
+    /// Replacements typed in the editor.
+    pub replaces: Vec<String>,
     pub masks: Vec<String>,
     pub roots: Vec<String>,
     pub archives: Vec<String>,
@@ -53,7 +55,14 @@ impl State {
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let mut state = self.clone();
         tail(&mut state.commands, COMMANDS);
-        for list in [&mut state.targets, &mut state.searches, &mut state.masks, &mut state.roots, &mut state.archives] {
+        for list in [
+            &mut state.targets,
+            &mut state.searches,
+            &mut state.replaces,
+            &mut state.masks,
+            &mut state.roots,
+            &mut state.archives,
+        ] {
             tail(list, OTHERS);
         }
         tail(&mut state.left_dirs, OTHERS);

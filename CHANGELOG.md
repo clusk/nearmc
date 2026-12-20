@@ -5,6 +5,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Built-in editor `F4`** (new crate `nearmc-editor`, text on a rope) with
+  keys as in FAR's editor: undo and redo, stream blocks (`Shift`+arrows) and
+  column blocks (`Alt+Shift`+arrows), copy, cut and paste, indenting blocks
+  (`Alt+I`/`Alt+U`), `Ctrl+Y`, `Ctrl+K`, go to a line (`Alt+F8`), insert and
+  overwrite mode, auto-indent.
+- Search (`F7`, `Shift+F7`, `Alt+F7`; it goes on from the other end) and
+  replace (`Ctrl+F7`) in the editor: case, whole words, regular expressions
+  with `$1` groups, backwards; one by one or all at once.
+- The editor keeps the file's encoding, byte order mark and line endings
+  (LF, CRLF, CR). `F8` picks another encoding, `Shift+F2` saves under another
+  name, encoding or line endings. Before saving it asks about a file changed
+  on disk, characters the encoding cannot express and broken bytes.
+- Saving writes a new file beside the old one and replaces it only when it is
+  complete (in place for files with several hard links).
+- `[editor]` in the config: `tab_size`, `expand_tabs`, `auto_indent`.
+- Copying in the terminal version reaches the system clipboard through the
+  terminal (OSC 52); the window uses the system clipboard.
+
+### Changed
+- `F4` opens the built-in editor; the external one (`$VISUAL`, `$EDITOR`) moved
+  to `Alt+F4`. File associations for `F4` still apply. `F6` in the viewer,
+  `F4` in search results and in the user menu, and `Shift+F4` open the
+  built-in editor too.
+- Replacements typed in the editor are remembered between runs, like searched
+  texts.
+
 ## [0.10.0] – 2026-12-20
 
 Phase 9: the GPU-drawn `nearmc-desktop` window.

@@ -457,6 +457,12 @@ impl Desktop {
         match request {
             Request::Quit => return false,
             Request::Open(path) => open(&path),
+            Request::Copy(text) => self.clipboard.set(text),
+            Request::Paste => {
+                if let (Some(text), Some(app)) = (self.clipboard.get(), &mut self.app) {
+                    app.paste(&text);
+                }
+            }
             Request::Shell { command, cwd } => self.in_console(&cwd, |c| c.run(&command, &cwd)),
             Request::UserScreen { cwd } => self.in_console(&cwd, |c| c.show(&cwd)),
             Request::Edit(path) => match external("VISUAL", "EDITOR") {

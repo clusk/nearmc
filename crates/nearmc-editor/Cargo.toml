@@ -1,0 +1,24 @@
+[package]
+name = "nearmc-editor"
+description = "nearmc editor: text editing on a rope with undo, blocks, search and replace, encodings and line endings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+nearmc-core.workspace = true
+nearmc-ui.workspace = true
+nearmc-viewer.workspace = true
+
+ratatui-core.workspace = true
+regex.workspace = true
+ropey.workspace = true
+unicode-width.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -248,8 +248,44 @@ fn fulfil(
             app.after_external();
         }
         Request::Open(path) => open(&path),
+        Request::Copy(text) => copy_to_terminal(&text),
+        Request::Paste => {
+            if let Some(text) = app.clipboard().map(str::to_owned) {
+                app.paste(&text);
+            }
+        }
     }
     Ok(true)
+}
+
+/// Asks the terminal to put `text` into the system clipboard (OSC 52;
+/// Windows Terminal, kitty, `WezTerm`, `iTerm2`, foot… do; others ignore it).
+/// The editor keeps its own copy for pasting either way.
+fn copy_to_terminal(text: &str) {
+    use std::io::Write as _;
+    // Terminals cap the sequence; a huge block stays in the editor only.
+    if text.len() > 512 * 1024 {
+        return;
+    }
+    let mut out = io::stdout();
+    let _ = write!(out, "\x1b]52;c;{}\x07", base64(text.as_bytes()));
+    let _ = out.flush();
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(char::from(TABLE[(n >> (18 - 6 * i) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 fn draw(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
@@ -427,4 +463,16 @@ fn key_test() -> Result<()> {
     teardown_terminal(enhanced);
     ratatui::crossterm::terminal::disable_raw_mode()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::base64;
+
+    #[test]
+    fn base64_as_in_rfc_4648() {
+        for (input, output) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foobar", "Zm9vYmFy")] {
+            assert_eq!(base64(input.as_bytes()), output);
+        }
+    }
 }

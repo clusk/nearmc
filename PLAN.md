@@ -2,7 +2,7 @@
 
 A two-panel file manager in the style of **FAR Manager 3** (with elements of Midnight Commander), written in **Rust**. It will run on **Linux, Windows and macOS** as a native application and render through the **GPU** (wgpu). The renderer is inspired by the uwterm project.
 
-> Status: phases 1–9 done (v0.10.0): the terminal version and the GPU window. Details in the “Status” section below.
+> Status: phases 1–9 done (v0.10.0) for both the terminal version and the GPU window; phase 10 has the built-in editor. Details in the “Status” sections below.
 
 ---
 
@@ -567,6 +567,15 @@ Phase 8 is done.
   - cost: ~10–15 MB and the complexity of wasmtime, overhead at the boundary, maintaining the WIT API.
 - **No native dynamic plugins (`.so`/`.dll`):** Rust has no stable ABI (a plugin would have to be built with the same compiler version), loading requires `unsafe` (forbidden) and a plugin crash takes down the whole program.
 - Neither Lua nor any other scripting language will be used.
+
+**Status:**
+- [x] Crate `nearmc-editor`: text on a `ropey` rope in which only LF breaks lines; the file's line ending (the most common one; a mixed file is unified and the status line marks it with `*`), encoding and BOM come back on save. Encodings and their detection are shared with the viewer. Bytes the encoding does not decode (lossy) and characters it cannot express are asked about before saving.
+- [x] Undo/redo by steps: typing joins until a word boundary, deleting the same way, any other edit (paste, block operations, replace all) is one step. "Modified" follows the undo position relative to the last save.
+- [x] Stream blocks (Shift+movement) and column blocks (Alt+Shift+arrows, by screen columns, also past the end of short lines). Copy/cut/paste with the editor's own clipboard and the system one (`Request::Copy`/`Request::Paste`, OSC 52 in the terminal); a copied column block is pasted as a column. Alt+I/Alt+U indent.
+- [x] Keys as in FAR's editor: F2, Shift+F2 (name, encoding, BOM, line endings), F6 to the viewer and back, F7/Ctrl+F7/Shift+F7/Alt+F7, F8 encoding (an unchanged file is decoded again), Alt+F8 go to line:column, Shift+F10 save and close, Esc/F10 with a question about unsaved changes. F4 opens the built-in editor, Alt+F4 the external one.
+- [x] Saving through a temporary file beside the original with its permissions (in place for files with several hard links); a change on disk since loading is asked about.
+- [ ] Syntax highlighting (optional).
+- [ ] Plugins, step 1.
 
 ### Phase 11: Distribution
 - **Linux:** AppImage, deb, rpm, AUR, Flatpak.

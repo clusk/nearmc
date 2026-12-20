@@ -30,6 +30,7 @@ use crate::state::State;
 mod archive;
 mod colors;
 mod compare;
+mod editor;
 mod find;
 mod font;
 mod remote;
@@ -67,7 +68,12 @@ pub enum Request {
         cwd: PathBuf,
     },
     View(PathBuf),
+    /// Alt+F4: the external editor (`$VISUAL`, `$EDITOR`).
     Edit(PathBuf),
+    /// Put this text into the system clipboard.
+    Copy(String),
+    /// Paste: hand the clipboard's text to [`App::paste`].
+    Paste,
     /// Open with the system's default application.
     Open(PathBuf),
 }
@@ -125,6 +131,8 @@ enum InputPurpose {
     NewFile,
     /// Alt+F8/F5 in the viewer.
     ViewerGoto,
+    /// Alt+F8 in the editor.
+    EditorGoto,
     /// An answer for a question of a user menu command; the earlier ones.
     UserMenu {
         template: String,
@@ -159,11 +167,27 @@ enum ConfirmPurpose {
     Quit,
     /// Trust an unknown server key?
     HostKey(Sender<bool>),
+    /// Save the changes before closing the editor?
+    EditorClose,
+    /// Saving goes on at this stage after a yes.
+    EditorSave(editor::SaveStage, editor::AfterSave),
+    /// Characters the encoding cannot express: UTF-8, anyway or cancel.
+    EditorEncode(editor::AfterSave),
+    /// Replace this match? Then the next one.
+    EditorReplace {
+        query: nearmc_editor::Query,
+        with: String,
+    },
 }
 
 enum FormPurpose {
     /// F7 in the viewer.
     ViewerSearch,
+    /// F7 and Ctrl+F7 in the editor.
+    EditorSearch,
+    EditorReplace,
+    /// Shift+F2 in the editor.
+    EditorSaveAs,
     /// Alt+F7.
     Find,
     /// F9 → compare directories.
@@ -494,6 +518,8 @@ enum MenuPurpose {
     Sorts,
     /// F8 in the viewer.
     Encodings,
+    /// F8 in the editor.
+    EditorEncodings,
     /// F2: the items shown (a submenu, or those fitting the file).
     User {
         title: String,
@@ -514,6 +540,8 @@ enum Layer {
     Text(TextView),
     /// The internal viewer, over the whole screen.
     Viewer(Box<Viewer>),
+    /// The internal editor, over the whole screen.
+    Editor(Box<nearmc_editor::Editor>),
     /// Alt+F7: the results of a file search.
     Find(Box<find::FindView>),
 }
@@ -625,6 +653,13 @@ pub struct App {
     sides: [Side; 2],
     /// Texts searched for in the viewer and by Alt+F7 (oldest first).
     search_history: Vec<String>,
+    /// Replacements in the editor (oldest first).
+    replace_history: Vec<String>,
+    /// The editor's own clipboard: the last copied text, and whether it is
+    /// a column block.
+    clipboard: Option<(String, bool)>,
+    /// Where the editor's text was drawn (for clicks).
+    editor_area: Rect,
     /// Masks and places of Alt+F7 (oldest first).
     mask_history: Vec<String>,
     root_history: Vec<String>,
@@ -713,6 +748,9 @@ impl App {
             changed: [None, None],
             sides: [Side::Files, Side::Files],
             search_history: state.searches,
+            replace_history: state.replaces,
+            clipboard: None,
+            editor_area: Rect::default(),
             mask_history: state.masks,
             root_history: state.roots,
             find_defaults: find::FindDefaults::default(),
@@ -773,6 +811,7 @@ impl App {
             right_dirs: self.panels[1].history.clone(),
             targets: self.target_history.clone(),
             searches: self.search_history.clone(),
+            replaces: self.replace_history.clone(),
             masks: self.mask_history.clone(),
             roots: self.root_history.clone(),
             archives: self.archive_history.clone(),
@@ -1199,6 +1238,13 @@ impl App {
 
     // ---- input -----------------------------------------------------------
 
+    /// The text copied last inside the application (for a frontend without
+    /// a system clipboard).
+    #[must_use]
+    pub fn clipboard(&self) -> Option<&str> {
+        self.clipboard.as_ref().map(|(text, _)| text.as_str())
+    }
+
     /// Handles a key press.
     pub fn handle_key(&mut self, key: Key) -> Outcome {
         if !self.layers.is_empty() {
@@ -1210,8 +1256,12 @@ impl App {
         Outcome { redraw: true, request: self.panel_key(key) }
     }
 
-    /// Pasted text goes to the open input or the command line.
+    /// Pasted text goes to the editor, the open input or the command line.
     pub fn paste(&mut self, text: &str) {
+        if matches!(self.layers.last(), Some(Layer::Editor(_))) {
+            self.editor_paste(text);
+            return;
+        }
         let text = text.lines().next().unwrap_or("");
         match self.layers.last_mut() {
             Some(Layer::Input(dialog, _)) => dialog.field.insert_str(text),
@@ -1364,7 +1414,7 @@ impl App {
             KeyAction::QuickSearch => self.quick = Some(String::new()),
             KeyAction::View => return self.view_current(),
             KeyAction::ViewExternal => return self.view_external(),
-            KeyAction::Edit => return self.edit_current(),
+            KeyAction::Edit | KeyAction::EditExternal => return self.edit_current(action == KeyAction::EditExternal),
             KeyAction::NewFile => self.new_file_dialog(),
             KeyAction::Copy | KeyAction::CopyAs => self.transfer_form(ops::Mode::Copy, action == KeyAction::CopyAs),
             KeyAction::Move | KeyAction::Rename => self.transfer_form(ops::Mode::Move, action == KeyAction::Rename),
@@ -1544,6 +1594,7 @@ impl App {
             Layer::Menu(..) => return self.menu_key(key),
             Layer::Form(..) => return self.form_key(key),
             Layer::Viewer(_) => return self.viewer_key(key),
+            Layer::Editor(_) => return self.editor_key(key),
             Layer::Find(_) => return self.find_key(key),
             Layer::Progress { id, focus } => {
                 let (id, focus) = (*id, *focus);
@@ -1700,6 +1751,9 @@ impl App {
 
     /// Handles a mouse event.
     pub fn handle_mouse(&mut self, mouse: Mouse) -> Outcome {
+        if matches!(self.layers.last(), Some(Layer::Editor(_))) {
+            return self.editor_mouse(mouse);
+        }
         if matches!(self.layers.last(), Some(Layer::Viewer(_))) {
             return match mouse.kind {
                 MouseKind::ScrollUp | MouseKind::ScrollDown => {
@@ -1970,7 +2024,8 @@ impl App {
         Some(Request::View(path))
     }
 
-    fn edit_current(&mut self) -> Option<Request> {
+    /// F4 (the internal editor) and Alt+F4 (`external`).
+    fn edit_current(&mut self, external: bool) -> Option<Request> {
         if self.refuse_in_archive(self.active)
             || self.refuse_on_server(
                 self.active,
@@ -1987,7 +2042,15 @@ impl App {
         if entry.is_dir_like() {
             return None;
         }
-        self.associated(entry, Action::Edit).or_else(|| Some(Request::Edit(panel.path.join(&entry.name))))
+        let path = panel.path.join(&entry.name);
+        if external {
+            return Some(Request::Edit(path));
+        }
+        if let Some(request) = self.associated(entry, Action::Edit) {
+            return Some(request);
+        }
+        self.open_editor(&path);
+        None
     }
 
     /// The command an association gives `entry` for `action`, macros expanded.
@@ -2349,6 +2412,9 @@ impl App {
     fn on_form(&mut self, form: &Form, purpose: FormPurpose, button: Option<usize>) -> Option<Request> {
         match purpose {
             FormPurpose::ViewerSearch if button == Some(0) => self.on_search_form(form),
+            FormPurpose::EditorSearch if button == Some(0) => self.on_editor_search(form),
+            FormPurpose::EditorReplace if button == Some(0) => self.on_editor_replace(form),
+            FormPurpose::EditorSaveAs if button == Some(0) => self.on_save_as_form(form),
             FormPurpose::Find if button == Some(0) => self.on_find_form(form),
             FormPurpose::Compare if button == Some(0) => self.on_compare_form(form),
             FormPurpose::Transfer { sources, mode, side, title } if button == Some(0) => {
@@ -2375,6 +2441,9 @@ impl App {
             | FormPurpose::Pack { .. }
             | FormPurpose::Attributes { .. }
             | FormPurpose::ViewerSearch
+            | FormPurpose::EditorSearch
+            | FormPurpose::EditorReplace
+            | FormPurpose::EditorSaveAs
             | FormPurpose::Find
             | FormPurpose::Compare => {}
         }
@@ -2740,7 +2809,11 @@ impl App {
                     }
                 }
             }
-            InputPurpose::NewFile => return Some(Request::Edit(self.resolve(text))),
+            InputPurpose::NewFile => {
+                let path = self.resolve(text);
+                self.open_editor(&path);
+            }
+            InputPurpose::EditorGoto => self.on_editor_goto(text),
             InputPurpose::Select(select) => {
                 self.panels[a].select_mask(text.trim(), select, false);
             }
@@ -2796,6 +2869,14 @@ impl App {
             ConfirmPurpose::HostKey(reply) => {
                 let _ = reply.send(index == 0);
             }
+            ConfirmPurpose::EditorClose => self.on_editor_close(index),
+            ConfirmPurpose::EditorSave(stage, after) => {
+                if index == 0 {
+                    self.editor_save(stage, after);
+                }
+            }
+            ConfirmPurpose::EditorEncode(after) => self.on_editor_encode(index, after),
+            ConfirmPurpose::EditorReplace { query, with } => self.on_editor_replace_answer(index, query, with),
         }
         None
     }
@@ -3130,6 +3211,7 @@ impl App {
             | MenuPurpose::Languages
             | MenuPurpose::Keymaps => {}
             MenuPurpose::Encodings => self.on_encoding(index),
+            MenuPurpose::EditorEncodings => self.on_editor_encoding(index),
             MenuPurpose::User { title, items } => return self.on_user_item(&title, items, index),
         }
         None
@@ -3164,8 +3246,15 @@ impl App {
             );
             return None;
         }
-        if let Some(index) = self.render_viewer(area, buf, &theme) {
-            return self.render_layers(index + 1, area, buf, &theme, None);
+        let full = self.layers.iter().rposition(|l| matches!(l, Layer::Viewer(_) | Layer::Editor(_)));
+        if let Some(index) = full {
+            let cursor = if matches!(self.layers[index], Layer::Editor(_)) {
+                self.render_editor(index, area, buf, &theme)
+            } else {
+                self.render_viewer(area, buf, &theme);
+                None
+            };
+            return self.render_layers(index + 1, area, buf, &theme, cursor);
         }
         self.sync_sides();
         let panels_h = area.height - 2;
@@ -3273,7 +3362,7 @@ impl App {
                     None
                 }
                 // Drawn first, by `render`.
-                Layer::Viewer(_) => None,
+                Layer::Viewer(_) | Layer::Editor(_) => None,
             };
         }
         cursor
@@ -3549,9 +3638,9 @@ edit = "vim %s -- %d"
         assert!(screen(&mut app).contains("Windows-1250"));
         press(&mut app, KeyCode::Esc, Mods::NONE);
         // F6: the editor takes over.
-        let request = press(&mut app, KeyCode::F(6), Mods::NONE).request;
-        assert_eq!(request, Some(Request::Edit(dir.path().join("dlouhý.txt"))));
-        assert!(!app.layers.iter().any(|l| matches!(l, Layer::Viewer(_))));
+        press(&mut app, KeyCode::F(6), Mods::NONE);
+        let path = dir.path().join("dlouhý.txt");
+        assert!(matches!(app.layers.as_slice(), [Layer::Editor(ed)] if ed.path() == path));
     }
 
     #[test]

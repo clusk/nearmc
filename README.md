@@ -63,12 +63,13 @@ drawn by the GPU, with a built-in terminal.
 - `F8` to the trash, `Shift+Del` permanently, `Alt+Del` overwrite with zeros
   and delete.
 - `F3` on a folder counts its size.
-- `F4` opens a file in `$EDITOR`, `Alt+F3` in `$PAGER`. `Enter` opens a file
-  in its default application; in WSL, in the Windows one.
+- `F4` opens a file in the built-in editor, `Alt+F4` in `$EDITOR` and
+  `Alt+F3` in `$PAGER`. `Enter` opens a file in its default application; in
+  WSL, in the Windows one.
 - **File associations:** masks like `*.png` or `*.md` can get commands of
   their own for `Enter`, `F3` and `F4` in the settings.
 
-**Viewer and preview panels**
+**Viewer**
 - **The built-in viewer `F3`** opens even files of several GB at once. It only
   reads the blocks around the screen, never the whole file.
 - Text and **hex mode** (`F4`). Binary files open in hex right away. Word wrap
@@ -84,6 +85,29 @@ drawn by the GPU, with a built-in terminal.
 - **Go to a position** (`F5`, `Alt+F8`): `50%`, `0x1F00`, `1F00h` or bytes.
 - **A growing file is followed** like `tail -f` while its end is in view.
   `F6` switches to the editor.
+
+**Editor**
+- **The built-in editor `F4`** with keys as in FAR's editor. `F6` switches
+  between it and the viewer, `Shift+F4` starts a new file.
+- **Undo and redo** (`Ctrl+Z`, `Ctrl+Shift+Z`) by words and whole operations.
+- **Blocks:** stream blocks with `Shift`+arrows, column blocks with
+  `Alt+Shift`+arrows. Copy, cut and paste (`Ctrl+C/X/V`, `Ctrl+Ins`,
+  `Shift+Del`, `Shift+Ins`); a copied column block is pasted as a column.
+  `Alt+I`/`Alt+U` indent and unindent lines.
+- **Search `F7` and replace `Ctrl+F7`**: case, whole words, regular expressions
+  with `$1` groups in the replacement, backwards; replace one by one or all
+  at once.
+- **Encodings and line endings are kept** when saving: UTF-8, UTF-16 (with a
+  BOM or without), the Windows, ISO and DOS code pages; LF, CRLF or CR.
+  `Shift+F2` saves under another name, encoding or line endings. A file
+  changed on disk in the meantime, characters the encoding cannot express and
+  broken bytes from loading are asked about before saving.
+- Saving writes a new file beside the old one and only then replaces it, so a
+  failure never leaves half a file.
+- Tabs, wide characters, auto-indent; `Ctrl+Y` deletes a line, `Ctrl+K` to the
+  end of the line, `Alt+F8` goes to a line and column.
+
+**Panels beside the files**
 - **`Ctrl+Q` quick view**: the other panel shows the file under the cursor
   (for a folder the number of files and their size, counted in the
   background).
@@ -275,6 +299,11 @@ family = "JetBrains Mono"             # without family the first of Cascadia Mon
 size = 14                             # points, times the display scale
 line_height = 1.25
 
+[editor]                              # the built-in editor (F4)
+tab_size = 8
+expand_tabs = false                   # Tab inserts spaces
+auto_indent = true                    # a new line keeps the indentation
+
 [[views]]                             # 10 modes, in the order Ctrl+1 … Ctrl+0
 name = "Full"
 columns = "N,S,D,T"                   # N name, S size, D date, T time,
@@ -361,7 +390,7 @@ command = ["git status", "git stash list"]   # the lines run one after another
 - [x] **Phase 9:** the GPU window `nearmc-desktop` for Linux, Windows and macOS
       with a built-in terminal, text selection, shell choice, smooth scrolling
       and font settings (v0.10.0)
-- [ ] **Phase 10:** built-in editor, plugins in Rust (later also in WASM)
+- [ ] **Phase 10:** built-in editor (done), plugins in Rust (later also in WASM)
 - [ ] **Phase 11:** packages: deb, rpm, AUR, Flatpak, winget, Homebrew
 
 ## Versions and releases
@@ -395,6 +424,7 @@ cargo fmt --all
 | `nearmc-net` | SSH and SFTP: ssh_config, known_hosts, agent, keys, ProxyJump; a blocking interface |
 | `nearmc-ui` | drawing into a buffer, themes, dialogs |
 | `nearmc-viewer` | the viewer: reading in blocks, encodings, search, hex |
+| `nearmc-editor` | the editor: text on a rope (`ropey`), undo, blocks, search and replace, encodings and line endings |
 | `nearmc-find` | finding files: parallel walk, `.gitignore`, contents, regex |
 | `nearmc-app` | the application logic, independent of the frontend |
 | `nearmc-shell` | the persistent shell in a pseudoterminal, prompt hooks for bash, zsh, PowerShell and cmd |

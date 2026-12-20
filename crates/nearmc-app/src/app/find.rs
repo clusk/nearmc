@@ -444,8 +444,9 @@ impl App {
 
     /// F4: the editor.
     fn find_edit(&mut self) -> Option<Request> {
-        let hit = self.selected_hit().filter(|h| !h.dir)?;
-        Some(Request::Edit(hit.path.clone()))
+        let path = self.selected_hit().filter(|h| !h.dir)?.path.clone();
+        self.open_editor(&path);
+        None
     }
 
     /// "Panel": the results become a temporary panel.

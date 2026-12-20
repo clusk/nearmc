@@ -61,7 +61,7 @@ impl App {
             KeyCode::F(6) if plain && !shift => {
                 let path = viewer.path().to_path_buf();
                 self.layers.pop();
-                return Some(Request::Edit(path));
+                self.open_editor(&path);
             }
             KeyCode::F(7) if plain && !shift => self.search_form(),
             KeyCode::F(7) if (plain && shift) || alt => {

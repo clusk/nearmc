@@ -93,6 +93,24 @@ impl Default for FontSettings {
     }
 }
 
+/// `[editor]`: the internal editor (F4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EditorSettings {
+    /// Cells between tab stops.
+    pub tab_size: usize,
+    /// Tab inserts spaces.
+    pub expand_tabs: bool,
+    /// A new line starts with the indentation of the one above.
+    pub auto_indent: bool,
+}
+
+impl Default for EditorSettings {
+    fn default() -> Self {
+        Self { tab_size: 8, expand_tabs: false, auto_indent: true }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -108,6 +126,7 @@ pub struct Config {
     /// The window slides lists by a few rows instead of jumping.
     pub smooth_scroll: bool,
     pub font: FontSettings,
+    pub editor: EditorSettings,
     pub style: LineStyle,
     pub palette: PaletteKind,
     /// Icons in front of names: `off`, `simple` (any font) or `nerd`
@@ -141,6 +160,7 @@ impl Default for Config {
             shell: String::new(),
             smooth_scroll: true,
             font: FontSettings::default(),
+            editor: EditorSettings::default(),
             style: LineStyle::default(),
             palette: PaletteKind::default(),
             icons: IconSet::Off,
@@ -182,6 +202,7 @@ impl Config {
         self.views.truncate(VIEW_COUNT);
         let have = self.views.len();
         self.views.extend(defaults.into_iter().skip(have));
+        self.editor.tab_size = self.editor.tab_size.clamp(1, 16);
     }
 
     /// # Errors

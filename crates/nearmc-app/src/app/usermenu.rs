@@ -400,7 +400,8 @@ impl App {
                 return None;
             }
         }
-        Some(Request::Edit(path))
+        self.open_editor(&path);
+        None
     }
 }
 
@@ -438,8 +439,10 @@ mod tests {
         assert!(!text.contains("Rozbalit archiv ZIP"), "masks hide what does not fit a.txt");
         let menu_file = dir.path().join("cfg/menu.toml");
         let request = press(&mut app, KeyCode::F(4), Mods::NONE).request;
-        assert_eq!(request, Some(Request::Edit(menu_file.clone())));
+        assert_eq!(request, None);
+        assert!(matches!(app.layers.as_slice(), [Layer::Editor(ed)] if ed.path() == menu_file));
         assert_eq!(std::fs::read_to_string(&menu_file).unwrap(), DEFAULT_MENU);
+        press(&mut app, KeyCode::Esc, Mods::NONE);
         assert!(app.layers.is_empty());
 
         std::fs::write(

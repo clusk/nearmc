@@ -42,6 +42,7 @@ impl Action {
             Self::View => ("Zobraz", "View"),
             Self::ViewExternal => ("ExtZob", "ExtVw"),
             Self::Edit => ("Uprav", "Edit"),
+            Self::EditExternal => ("ExtUpr", "ExtEd"),
             Self::NewFile => ("NovSb", "NewFil"),
             Self::Copy => ("Kopír.", "Copy"),
             Self::CopyAs => ("Kopie", "CopyAs"),
@@ -166,6 +167,7 @@ actions! {
     View = "view", "zobrazit", "view";
     ViewExternal = "view_external", "externí prohlížeč", "external viewer";
     Edit = "edit", "upravit", "edit";
+    EditExternal = "edit_external", "externí editor", "external editor";
     NewFile = "new_file", "nový soubor", "new file";
     Copy = "copy", "kopírovat", "copy";
     CopyAs = "copy_as", "kopie položky pod kurzorem", "copy the item under the cursor";
@@ -492,6 +494,7 @@ const FAR: &[(&str, Action)] = &[
     ("F3", A::View),
     ("Alt+F3", A::ViewExternal),
     ("F4", A::Edit),
+    ("Alt+F4", A::EditExternal),
     ("Shift+F4", A::NewFile),
     ("F5", A::Copy),
     ("Shift+F5", A::CopyAs),
@@ -562,6 +565,7 @@ const MC: &[(&str, Action)] = &[
     ("F3", A::View),
     ("Alt+F3", A::ViewExternal),
     ("F4", A::Edit),
+    ("Alt+F4", A::EditExternal),
     ("Shift+F4", A::NewFile),
     ("F5", A::Copy),
     ("Shift+F5", A::CopyAs),
@@ -667,7 +671,8 @@ mod tests {
         assert_eq!(plain[4], t!("Kopír.", "Copy"));
         let alt = far.bar_labels(Mods::ALT);
         assert_eq!(alt[6], t!("Hledat", "Find"));
-        assert_eq!(alt[3], "", "Alt+F4 does nothing here");
+        assert_eq!(alt[3], t!("ExtUpr", "ExtEd"));
+        assert_eq!(alt[4], "", "Alt+F5 does nothing here");
         let ctrl = far.bar_labels(Mods::CTRL);
         assert_eq!(ctrl[2], t!("Název", "Name"));
         // A change of the map shows on the bar.
