@@ -406,7 +406,7 @@ command = ["git status", "git stash list"]   # the lines run one after another
 - [x] **Phase 9:** the GPU window `nearmc-desktop` for Linux, Windows and macOS
       with a built-in terminal, text selection, shell choice, smooth scrolling
       and font settings (v0.10.0)
-- [ ] **Phase 10:** built-in editor and plugins in Rust (done; later perhaps
+- [x] **Phase 10:** built-in editor and plugins in Rust (v0.11.0; later perhaps
       WASM plugins and syntax highlighting)
 - [ ] **Phase 11:** packages: deb, rpm, AUR, Flatpak, winget, Homebrew
 

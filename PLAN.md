@@ -2,7 +2,7 @@
 
 A two-panel file manager in the style of **FAR Manager 3** (with elements of Midnight Commander), written in **Rust**. It will run on **Linux, Windows and macOS** as a native application and render through the **GPU** (wgpu). The renderer is inspired by the uwterm project.
 
-> Status: phases 1–9 done (v0.10.0) for both the terminal version and the GPU window; phase 10 has the built-in editor and plugins in Rust (step 1). Details in the “Status” sections below.
+> Status: phases 1–10 done (v0.11.0) for both the terminal version and the GPU window: the built-in editor and plugins in Rust (step 1); syntax highlighting and WASM plugins remain optional. Details in the “Status” sections below.
 
 ---
 
