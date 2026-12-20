@@ -1,11 +1,13 @@
-//! Archives as directories, read-only: zip and tar, plain or compressed
-//! with gzip, xz, zstd or bzip2.
+//! Archives as directories: zip and tar, plain or compressed with gzip,
+//! xz, zstd or bzip2. Read, unpack, and make or add to ([`pack`]).
 //!
 //! A path such as `/home/u/fotky.zip/2026/leden` names the directory
 //! `2026/leden` inside the archive `/home/u/fotky.zip`: [`split`] finds the
 //! archive in it. The list of members is read once and kept (until the
 //! archive changes); nothing is unpacked to show a directory. Member names
 //! that would leave the archive (`..`, absolute paths) are left out.
+
+mod pack;
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -20,6 +22,8 @@ use nearmc_core::{Entry, EntryKind};
 use crate::ops::{
     Answer, Cancelled, Conflict, Control, Ctx, Existing, Report, Resolution, Stop, Ui, describe, step, unique_name,
 };
+
+pub use pack::pack;
 
 /// How the members are stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +58,13 @@ const SUFFIXES: &[(&str, Option<Format>)] = &[
     (".war", Some(Format::Zip)),
     (".apk", Some(Format::Zip)),
 ];
+
+/// The archive ending of a file name as it is listed (`.tar.gz`).
+#[must_use]
+pub fn suffix_of(name: &str) -> Option<&'static str> {
+    let name = name.to_lowercase();
+    SUFFIXES.iter().find(|(suffix, _)| name.len() > suffix.len() && name.ends_with(suffix)).map(|(suffix, _)| *suffix)
+}
 
 /// The archive format a file name stands for.
 #[must_use]

@@ -5,7 +5,9 @@ verze se řídí [sémantickým verzováním](https://semver.org/lang/cs/).
 
 ## [Nevydáno]
 
-Fáze 7, první krok: archivy jako adresáře (zatím jen pro čtení).
+## [0.7.0] – 2026-12-20
+
+Fáze 7, první krok: archivy jako adresáře, jejich vytváření a přidávání.
 
 ### Přidáno
 - **Archivy jako adresáře:** `Enter` (nebo `Ctrl+PgDn`) na zip a tar,
@@ -24,6 +26,23 @@ Fáze 7, první krok: archivy jako adresáře (zatím jen pro čtení).
 - **`F3`/`Enter` na souboru v archivu** ho rozbalí do dočasného adresáře
   a otevře v prohlížeči pod jménem z archivu. Kopie se po skončení smažou.
 - Příkazy z panelu v archivu běží v adresáři s archivem.
+- **`Shift+F1` zabalí** vybrané soubory a adresáře do archivu vedle nich.
+  Formát se pozná z přípony (`.zip`, `.tar.gz`, `.tar.xz`, `.tar.zst`,
+  `.tar.bz2`, `.tar`), dialog nabídne název podle položky a naposledy
+  použitou příponu. Do existujícího archivu se přidává; na soubory stejného
+  jména se zeptá (přepsat, přeskočit, přepsat starší, přejmenovat na
+  `název (1).txt`).
+- **`F5` do panelu s archivem** přidá soubory přímo do adresáře v archivu.
+  Přesun (`F6`) do archivu ani jiné změny uvnitř archivu nejdou, nearmc
+  řekne proč.
+- Zachovají se časy, práva a symbolické odkazy. Archiv se zapisuje do
+  dočasného souboru vedle a původní nahradí až hotový, takže chyba ani
+  zrušení existující archiv nepoškodí. Zip si při přidávání nechá původní
+  komprimovaná data, tar se přepíše. Archivy otevře `tar`, `unzip`, `xz`
+  i `zstd`.
+
+### Opraveno
+- Testy na Windows čekaly v relativních cestách `/` místo `\`.
 
 ### Bezpečnost
 - Názvy členů, které by vedly mimo cíl (`..`, absolutní cesty), se
@@ -232,7 +251,8 @@ První funkční prototyp v terminálu.
 - Menu umístění s disky (ve WSL `C:`, `D:`…), historie adresářů, myš.
 - Pět stylů čar a tři palety, nápověda `F1`, uložení nastavení.
 
-[Nevydáno]: https://github.com/clusk/nearmc/compare/v0.6.0...HEAD
+[Nevydáno]: https://github.com/clusk/nearmc/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/clusk/nearmc/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/clusk/nearmc/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/clusk/nearmc/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/clusk/nearmc/compare/v0.4.0...v0.4.1

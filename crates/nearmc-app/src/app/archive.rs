@@ -11,7 +11,9 @@ use nearmc_core::Entry;
 use nearmc_vfs::archive;
 use nearmc_vfs::ops::{self, Existing};
 
-use super::{App, JobKind};
+use nearmc_ui::Form;
+
+use super::{App, EXISTING, FormPurpose, JobKind, Layer};
 
 /// The archive a path is in, and the directory inside it.
 pub(super) fn split(path: &Path) -> Option<(PathBuf, PathBuf)> {
@@ -58,7 +60,10 @@ impl App {
         }
         self.message_with(
             "Archiv",
-            vec!["Archiv je jen pro čtení.".to_string(), "Soubory z něj rozbalíte klávesou F5.".to_string()],
+            vec![
+                "V archivu nejde nic měnit přímo.".to_string(),
+                "F5 z něj soubory rozbalí, F5 z druhého panelu do něj přidá.".to_string(),
+            ],
             false,
         );
         true
@@ -82,6 +87,80 @@ impl App {
         let target = target.to_path_buf();
         self.start_job(JobKind::Extract, "Rozbalit", side, None, move |control, ui| {
             archive::extract(&sources, &target, existing, control, ui)
+        });
+    }
+
+    /// Shift+F1: pack the selection into an archive next to it.
+    pub(super) fn pack_form(&mut self) {
+        let side = self.active;
+        if self.refuse_in_archive(side) {
+            return;
+        }
+        let (sources, what) = self.targets();
+        let base = match sources.as_slice() {
+            [] => return,
+            [one] => one.file_name(),
+            _ => self.panels[side].path.file_name(),
+        };
+        let base = base.map_or_else(|| "archiv".to_string(), |b| b.to_string_lossy().into_owned());
+        let name = format!("{base}{}", self.pack_suffix);
+        let existing = ["&Ptát se", "Př&epsat", "Přeskoči&t", "Přepsat &starší", "Přejme&novat"];
+        let form = Form::new("Zabalit")
+            .text(format!("Zabalit {what} do archivu:"))
+            .input("archive", &name, self.archive_history.clone())
+            .text("Formát podle přípony: .zip .tar.gz .tar.xz .tar.zst .tar.bz2 .tar")
+            .separator()
+            .text("Když v archivu už je soubor stejného jména:")
+            .radios(0, &existing, self.transfer_defaults.existing.min(existing.len() - 1))
+            .separator()
+            .buttons(&["&Zabalit", "&Zrušit"], 0);
+        self.layers.push(Layer::Form(form, FormPurpose::Pack { sources, side }));
+    }
+
+    pub(super) fn start_pack(&mut self, form: &Form, sources: Vec<PathBuf>, side: usize) {
+        let text = form.text_of("archive");
+        if text.trim().is_empty() {
+            return;
+        }
+        self.archive_history.retain(|t| *t != text);
+        self.archive_history.push(text.clone());
+        let path = self.resolve(&text);
+        let name = path.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
+        let Some(suffix) = archive::suffix_of(&name) else {
+            let lines = vec![
+                format!("Z přípony „{name}“ nepoznám formát archivu."),
+                "Umím .zip, .tar.gz, .tar.xz, .tar.zst, .tar.bz2 a .tar.".to_string(),
+            ];
+            self.message("Zabalit", lines);
+            return;
+        };
+        if split(&path).is_some() {
+            self.nested_archive();
+            return;
+        }
+        self.pack_suffix = suffix;
+        let existing = form.radio_of(0);
+        self.transfer_defaults.existing = existing;
+        let existing = EXISTING.get(existing).copied().unwrap_or_default();
+        let focus = (path.parent() == Some(self.panels[side].path.as_path()))
+            .then(|| path.file_name().map(OsStr::to_os_string))
+            .flatten();
+        self.start_job(JobKind::Pack, "Zabalit", side, focus, move |control, ui| {
+            archive::pack(&sources, &path, Path::new(""), existing, control, ui)
+        });
+    }
+
+    /// F5 into a panel inside an archive: add to it there.
+    pub(super) fn start_pack_into(
+        &mut self,
+        sources: Vec<PathBuf>,
+        into: PathBuf,
+        inner: PathBuf,
+        existing: Existing,
+        side: usize,
+    ) {
+        self.start_job(JobKind::Pack, "Přidat do archivu", side, None, move |control, ui| {
+            archive::pack(&sources, &into, &inner, existing, control, ui)
         });
     }
 
@@ -174,7 +253,7 @@ mod tests {
 
         // Nothing in the archive changes.
         press(&mut app, KeyCode::F(8), Mods::NONE);
-        assert!(screen(&mut app).contains("jen pro čtení"));
+        assert!(screen(&mut app).contains("nejde nic měnit"));
         press(&mut app, KeyCode::Esc, Mods::NONE);
 
         // F5 unpacks to the other panel.
@@ -201,5 +280,64 @@ mod tests {
         assert!(copies.iter().all(|d| d.exists()));
         drop(app);
         assert!(copies.iter().all(|d| !d.exists()));
+    }
+}
+
+#[cfg(test)]
+mod pack_tests {
+    use super::super::tests::{app_in, focus, press, screen, settle, type_text};
+    use super::*;
+    use crate::keys::{KeyCode, Mods};
+
+    fn names(app: &App, side: usize) -> Vec<String> {
+        app.panel(side).entries().iter().filter(|e| !e.is_parent()).map(|e| e.display.clone()).collect()
+    }
+
+    #[test]
+    fn pack_then_add_by_copying_in() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("fotky")).unwrap();
+        fs::write(dir.path().join("fotky/snih.txt"), "bílo").unwrap();
+        fs::write(dir.path().join("seznam.txt"), "chleba").unwrap();
+        let mut app = app_in(dir.path());
+
+        // Shift+F1 offers `<name>.zip`; another ending picks the format.
+        focus(&mut app, "fotky");
+        press(&mut app, KeyCode::F(1), Mods::SHIFT);
+        assert!(screen(&mut app).contains("fotky.zip"));
+        press(&mut app, KeyCode::End, Mods::NONE);
+        for _ in 0..3 {
+            press(&mut app, KeyCode::Backspace, Mods::NONE);
+        }
+        type_text(&mut app, "tar.xz");
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        settle(&mut app);
+        let archive = dir.path().join("fotky.tar.xz");
+        assert!(archive.is_file(), "{}", screen(&mut app));
+        assert_eq!(app.panel(0).current().unwrap().display, "fotky.tar.xz");
+        assert_eq!(app.pack_suffix, ".tar.xz");
+
+        // The other panel goes into the archive; F5 adds to it there.
+        app.handle_key(crate::keys::Key::new(KeyCode::Tab, Mods::NONE));
+        focus(&mut app, "fotky.tar.xz");
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        settle(&mut app);
+        focus(&mut app, "fotky");
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        settle(&mut app);
+        app.handle_key(crate::keys::Key::new(KeyCode::Tab, Mods::NONE));
+        focus(&mut app, "seznam.txt");
+        press(&mut app, KeyCode::F(6), Mods::NONE);
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        assert!(screen(&mut app).contains("jen kopírovat"));
+        press(&mut app, KeyCode::Esc, Mods::NONE);
+        press(&mut app, KeyCode::F(5), Mods::NONE);
+        assert!(screen(&mut app).contains("Přidat do archivu"));
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        settle(&mut app);
+        let mut inside = names(&app, 1);
+        inside.sort();
+        assert_eq!(inside, ["seznam.txt", "snih.txt"], "{}", screen(&mut app));
+        assert!(dir.path().join("seznam.txt").exists());
     }
 }

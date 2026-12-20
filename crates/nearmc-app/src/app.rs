@@ -160,6 +160,11 @@ enum FormPurpose {
         reply: Sender<ErrorChoice>,
         alternative: bool,
     },
+    /// Shift+F1.
+    Pack {
+        sources: Vec<PathBuf>,
+        side: usize,
+    },
     /// Alt+F6.
     Link {
         sources: Vec<PathBuf>,
@@ -206,6 +211,8 @@ enum JobKind {
     Extract,
     /// Unpacking one file to show it (F3).
     Peek,
+    /// Making an archive or adding to one.
+    Pack,
 }
 
 /// A running operation.
@@ -290,6 +297,7 @@ impl Job {
             JobKind::Sizes => "Počítám velikost",
             JobKind::Compare => "Porovnávám obsah",
             JobKind::Extract | JobKind::Peek => "Rozbaluji",
+            JobKind::Pack => "Balím",
         };
         let mut lines = vec![verb.to_string(), p.current.to_string_lossy().into_owned()];
         if let Some(target) = &p.target {
@@ -304,6 +312,7 @@ impl Job {
                 | JobKind::Compare
                 | JobKind::Extract
                 | JobKind::Peek
+                | JobKind::Pack
         );
         #[allow(clippy::cast_precision_loss, reason = "a progress fraction")]
         let file = with_file.then(|| if p.file_total > 0 { p.file_done as f64 / p.file_total as f64 } else { 0.0 });
@@ -550,6 +559,10 @@ pub struct App {
     peek: Option<(u64, PathBuf, PathBuf)>,
     /// Scratch directories with unpacked copies, removed at the end.
     peek_dirs: Vec<PathBuf>,
+    /// The archive ending Shift+F1 offers (the last one used).
+    pack_suffix: &'static str,
+    /// Archive names typed in Shift+F1 (oldest first).
+    archive_history: Vec<String>,
 }
 
 impl App {
@@ -620,6 +633,8 @@ impl App {
             compare_pairs: Vec::new(),
             peek: None,
             peek_dirs: Vec::new(),
+            pack_suffix: ".zip",
+            archive_history: Vec::new(),
         };
         app.load(0, options.left, None);
         app.load(1, options.right, None);
@@ -1148,6 +1163,7 @@ impl App {
             KeyCode::F(10) if plain && !shift => return self.quit(),
             KeyCode::F(12) if plain && !shift => self.jobs_menu(),
             KeyCode::F(1) if plain && !shift => self.show_help(),
+            KeyCode::F(1) if plain && shift => self.pack_form(),
             KeyCode::F(9) if plain && !shift => self.options_menu(),
             KeyCode::Tab | KeyCode::BackTab if !m.ctrl && !m.alt => self.active = 1 - a,
             KeyCode::Char('u') if ctrl => {
@@ -1840,8 +1856,10 @@ impl App {
             return;
         }
         let extract = self.in_archive(side);
+        let add = !current && self.in_archive(1 - side);
         let (title, verb, button) = match (mode, current) {
             (ops::Mode::Copy, _) if extract => ("Rozbalit", "Rozbalit", "&Rozbalit"),
+            (ops::Mode::Copy, _) if add => ("Přidat do archivu", "Přidat", "&Přidat"),
             (ops::Mode::Copy, _) => ("Kopírovat", "Kopírovat", "&Kopírovat"),
             (ops::Mode::Move, false) => ("Přesunout", "Přesunout", "Přes&unout"),
             (ops::Mode::Move, true) => ("Přejmenovat", "Přejmenovat nebo přesunout", "Přej&menovat"),
@@ -1849,14 +1867,14 @@ impl App {
         let defaults = self.transfer_defaults;
         let existing = ["&Ptát se", "Př&epsat", "Přeskoči&t", "Přepsat &starší", "Přejme&novat", "Př&ipojit"];
         // Unpacking cannot append to what is there.
-        let existing = if extract { &existing[..5] } else { &existing[..] };
+        let existing = if extract || add { &existing[..5] } else { &existing[..] };
         let mut form = Form::new(title)
             .text(format!("{verb} {what} do:"))
             .input("target", &target, self.target_history.clone())
             .separator()
             .text("Když cíl existuje:")
             .radios(0, existing, defaults.existing.min(existing.len() - 1));
-        if mode == ops::Mode::Copy && !extract {
+        if mode == ops::Mode::Copy && !extract && !add {
             form = form
                 .separator()
                 .check(
@@ -1869,6 +1887,7 @@ impl App {
         let form = form.separator().buttons(&[button, "&Zrušit"], 0);
         let title = match (mode, current) {
             (ops::Mode::Copy, _) if extract => "Rozbalení",
+            (ops::Mode::Copy, _) if add => "Přidání do archivu",
             (ops::Mode::Copy, _) => "Kopírování",
             (ops::Mode::Move, false) => "Přesun",
             (ops::Mode::Move, true) => "Přejmenování",
@@ -2065,11 +2084,13 @@ impl App {
                 let _ = reply.send(choice);
             }
             FormPurpose::Link { sources, side } if button == Some(0) => self.start_link(form, sources, side),
+            FormPurpose::Pack { sources, side } if button == Some(0) => self.start_pack(form, sources, side),
             FormPurpose::Attributes { paths, side, initial } if button == Some(0) => {
                 self.start_chmod(form, paths, side, &initial);
             }
             FormPurpose::Transfer { .. }
             | FormPurpose::Link { .. }
+            | FormPurpose::Pack { .. }
             | FormPurpose::Attributes { .. }
             | FormPurpose::ViewerSearch
             | FormPurpose::Find
@@ -2088,11 +2109,24 @@ impl App {
         let target = self.resolve(&text);
         let existing = form.radio_of(0);
         self.transfer_defaults.existing = existing;
-        if archive::split(&target).is_some() {
-            self.message(title, vec!["Do archivu zatím zapisovat neumím.".to_string()]);
+        let from_archive = sources.first().is_some_and(|s| archive::split(s).is_some());
+        if let Some((into_archive, inner)) = archive::split(&target) {
+            let refusal = if mode == ops::Mode::Move {
+                Some("Do archivu jde jen kopírovat (F5), ne přesouvat.")
+            } else if from_archive {
+                Some("Z archivu do archivu zatím kopírovat neumím.")
+            } else {
+                None
+            };
+            if let Some(refusal) = refusal {
+                self.message(title, vec![refusal.to_string()]);
+                return;
+            }
+            let existing = EXISTING.get(existing).copied().unwrap_or_default();
+            self.start_pack_into(sources, into_archive, inner, existing, side);
             return;
         }
-        if sources.first().is_some_and(|s| archive::split(s).is_some()) {
+        if from_archive {
             let existing = EXISTING.get(existing).copied().unwrap_or_default();
             self.start_extract(sources, &target, existing, side);
             return;

@@ -101,7 +101,9 @@ stylu lynx: `→` vstoupí do adresáře, `←` vrátí o úroveň výš.
   (ten se porovná na pozadí s oknem průběhu).
 - **Archivy jako adresáře:** `Enter` na zipu nebo taru (i `.tar.gz`, `.tar.xz`,
   `.tar.zst`, `.tar.bz2`) ho otevře jako adresář, `F5` rozbalí vybrané
-  do druhého panelu a `F3` zobrazí soubor z archivu. Zatím jen pro čtení.
+  do druhého panelu a `F3` zobrazí soubor z archivu. **`Shift+F1` zabalí**
+  vybrané do nového archivu nebo je přidá do existujícího, `F5` do panelu
+  s archivem přidává do něj.
 - **Uživatelské menu `F2`** ze souboru `menu.toml` vedle configu (`F4` v menu
   ho otevře): klávesy, podmenu, masky, makra `%f %p %d %n %s` pro aktivní
   a `%F %P %D %N %S` pro druhý panel a dotazy `%{Otázka:výchozí}`.
@@ -147,9 +149,13 @@ stylu lynx: `→` vstoupí do adresáře, `←` vrátí o úroveň výš.
 | ![Hex režim prohlížeče](docs/img/hex.png) | ![Rychlý náhled Ctrl+Q](docs/img/quickview.png) |
 | Binární soubor se otevře v hex režimu | `Ctrl+Q`: rychlý náhled souboru pod kurzorem v druhém panelu |
 | ![Strom adresářů Ctrl+T](docs/img/tree.png) | ![Info panel Ctrl+L](docs/img/info.png) |
-| ![Výsledky hledání Alt+F7 s nalezenými řádky](docs/img/find.png) | ![Výsledky hledání v dočasném panelu](docs/img/find-panel.png) |
-| ![Porovnání adresářů s vybranými rozdíly](docs/img/compare.png) | ![Uživatelské menu F2 s podmenu](docs/img/usermenu.png) |
 | `Ctrl+T`: strom adresářů, souborový panel jde za vybraným adresářem | `Ctrl+L`: disk, volné místo, paměť a souhrn adresáře |
+| ![Výsledky hledání Alt+F7 s nalezenými řádky](docs/img/find.png) | ![Výsledky hledání v dočasném panelu](docs/img/find-panel.png) |
+| `Alt+F7`: hledání textu „TODO“, nalezené řádky s čísly a průběh | Výsledky hledání jako dočasný panel s relativními cestami |
+| ![Porovnání adresářů s vybranými rozdíly](docs/img/compare.png) | ![Uživatelské menu F2 s podmenu](docs/img/usermenu.png) |
+| Porovnání adresářů: vybrané jsou soubory, které druhý panel nemá nebo má starší | `F2`: uživatelské menu s podmenu a klávesami |
+| ![Panel uvnitř archivu tar.gz](docs/img/archive.png) | ![Dialog Zabalit](docs/img/pack.png) |
+| Archiv `.tar.gz` otevřený jako adresář, vybrané soubory pro rozbalení `F5` | `Shift+F1`: zabalení pěti fotek, formát podle přípony; FAR modrá paleta |
 
 ## Instalace
 
@@ -270,8 +276,8 @@ command = ["git status", "git stash list"]   # řádky se spustí po sobě
       a rostoucí soubory), rychlý náhled, info panel, strom (v0.5.0)
 - [x] **Fáze 6:** hledání souborů `Alt+F7` s dočasným panelem, porovnání
       adresářů, uživatelské menu `F2` (v0.6.0)
-- [ ] **Fáze 7:** archivy jako adresáře (čtení a rozbalení hotové), vytváření
-      archivů, SFTP
+- [ ] **Fáze 7:** archivy jako adresáře: procházení, rozbalení, vytváření
+      a přidávání (v0.7.0); SFTP
 - [ ] **Fáze 8:** nastavení v `F9`, další palety, čeština i angličtina
 - [ ] **Fáze 9:** grafický frontend s GPU (okno na Linuxu, Windows a macOS)
 - [ ] **Fáze 10:** interní editor, pluginy v Rustu (později i ve WASM)

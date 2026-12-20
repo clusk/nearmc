@@ -425,11 +425,12 @@ Hotovo (crates `nearmc-core`, `nearmc-vfs`, `nearmc-ui`, `nearmc-app`, `nearmc-t
 - **Uživatelské menu** (`app/usermenu.rs`): `menu.toml` přes serde, podmenu jako vrstvy menu nad sebou (kaskádovitě), dotazy `%{…}` jako řada vstupních dialogů, příkaz přes `Request::Shell` v trvalém shellu.
 - **Zatím chybí:** uložení výsledků hledání do souboru, hledání v archivech (přijde s fází 7), porovnání podadresářů rekurzivně, úprava uživatelského menu přímo v menu (`Ins`/`Del` jako ve FARu), menu pro konkrétní adresář.
 
-**Fáze 7 (VFS – archivy a SFTP) – rozpracováno:**
+**Fáze 7 (VFS – archivy a SFTP) – archivy hotové (v0.7.0), SFTP zbývá:**
 - **Archivy, čtení a rozbalení – hotovo:** `nearmc-vfs/src/archive.rs`. Cesta `…/fotky.zip/2026/leden` se rozloží (`archive::split`) na soubor archivu a adresář uvnitř, takže panel, historie, `..` i titulek fungují beze změny. `LocalFs::read_dir` při neúspěchu zkusí archiv. Index členů (`HashMap` rodič → děti, implicitní adresáře, poslední záznam taru vyhrává) se drží v cache podle velikosti a času souboru.
 - Formáty: zip (`zip`, deflate a bzip2), tar plain/gzip (`flate2`)/xz (`lzma-rust2`)/zstd (`ruzstd`)/bzip2 (`bzip2` nad `libbz2-rs-sys`). Vše čistý Rust, žádný C kompilátor.
 - **Rozbalení** (`archive::extract`) jde přes `ops::Ctx`, takže průběh, pauza, zrušení, konflikty a chyby jsou stejné jako u kopie. Tar se čte jednou od začátku a vybraní členové se zapíšou cestou. Názvy s `..` se zahodí a nic se nezapíše přes symbolický odkaz. V aplikaci `app/archive.rs`: `F5` z archivu = rozbalení, `F3`/`Enter` = rozbalení do `$TMP/nearmc-<pid>` a prohlížeč s cestou z archivu (`Viewer::set_path`), zápisové operace hlásí „jen pro čtení“, shell běží v adresáři archivu, sleduje se soubor archivu.
-- **Zbývá:** vytváření archivů (`Shift+F1`) a přidávání do zipu, 7z, archiv v archivu, velikosti adresářů a hledání (`Alt+F7`) uvnitř archivu, heslo k zašifrovanému zipu, SFTP.
+- **Vytváření a přidávání – hotovo:** `archive/pack.rs`. Nový archiv se píše do `.název.nearmc-part` vedle cíle a po `sync_all` ho nahradí přejmenováním. Přidání = nový zápis: zip převezme staré členy bez rozbalení (`raw_copy_file`), tar je znovu zapíše. Konflikty jmen se vyřeší před zápisem (`Ui::conflict`), přepsané staré členy se vynechají. Komprese: gzip a bzip2 výchozí úroveň, xz preset 6, zstd nejrychlejší (`ruzstd` jiné úrovně zatím nemá; běží ve vlákně za `io::pipe`, protože svůj vstup čte sám). V aplikaci `Shift+F1` (formulář s názvem, přípona určuje formát) a `F5` do panelu v archivu (`archive::pack` s adresářem uvnitř).
+- **Zbývá:** 7z, archiv v archivu, velikosti adresářů a hledání (`Alt+F7`) uvnitř archivu, heslo k zašifrovanému zipu, SFTP.
 
 Z fáze 2 zbývá jen to, co terminál neumí: KeyBar podle držených modifikátorů a drag & drop přijdou s GPU frontendem.
 
