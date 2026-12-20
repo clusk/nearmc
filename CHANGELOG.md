@@ -5,6 +5,33 @@ verze se řídí [sémantickým verzováním](https://semver.org/lang/cs/).
 
 ## [Nevydáno]
 
+Fáze 9: okno `nearmc-desktop` kreslené přes GPU.
+
+### Přidáno
+- **Okno `nearmc-desktop`** pro Linux, Windows a macOS (wgpu a winit).
+  Panely, dialogy i klávesy jsou stejné jako v terminálu. Rámečky se kreslí
+  přesně na buňku v každém písmu. Klávesy se berou podle fyzických kláves,
+  takže `Ctrl+číslice` funguje i na české klávesnici. Funguje HiDPI. Archivy
+  ve vydání obsahují vedle `nearmc` i `nearmc-desktop`.
+- **Zabudovaný terminál** (`Ctrl+O`) nad trvalým shellem. Příkazy z panelů
+  běží v něm a po skončení se vrátí panely.
+- **PowerShell a cmd** na Windows, i v terminálové verzi.
+- **Výběr textu** myší (slovo dvojklikem, řádek trojklikem), kopírování
+  a vkládání do terminálu i do příkazové řádky. Programům, které chtějí myš,
+  jdou kliky jim.
+- **Volba shellu** v `F9` → Shell a v configu `shell`.
+- **Plynulé posouvání** seznamů a historie terminálu (`smooth_scroll`).
+- **Popisky spodní lišty podle drženého modifikátoru** (Alt, Ctrl, Shift).
+  Berou se z mapy kláves včetně změn v `[keys]`.
+- **Písmo okna** v `F9` → Písmo a Velikost písma, `Ctrl+=` a `Ctrl+-`,
+  v configu `[font]`.
+- Na Windows nabídka umístění ukazuje disky, domovský adresář je
+  `USERPROFILE` a okno začíná ve složce z minula.
+
+### Opraveno
+- Spodní lišta ukazuje popisky podle skutečné mapy kláves, takže klávesa
+  uvolněná v `[keys]` už nemá popisek.
+
 ## [0.9.0] – 2026-12-20
 
 Fáze 8: nastavení, palety a jejich barvy, paměť mezi spuštěními, angličtina, profily kláves.

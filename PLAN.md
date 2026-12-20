@@ -552,7 +552,7 @@ Fáze 8 je hotová.
 - [x] Plynulé scrollování v okně: seznamy panelů a obrazovka shellu (kolečko, historie) dojedou na místo. Touchpad se sčítá po řádcích. Vypíná se `smooth_scroll = false`.
 - [x] KeyBar podle držených modifikátorů (okno): popisky F1–F10 pro Alt, Ctrl a Shift se berou z mapy kláves, takže platí i změny v `[keys]`. Klik na KeyBar s drženým modifikátorem provede tu kombinaci. V terminálu zůstávají popisky bez modifikátorů: samotný stisk modifikátoru hlásí jen terminály s protokolem kitty.
 - [x] Písmo okna: `[font]` v config.toml (family, size, line_height). F9 → Písmo nabízí nainstalovaná monospace písma, F9 → Velikost písma. Ctrl+= / Ctrl+- a Ctrl+kolečko mění velikost a ukládají ji. Položky ukazuje jen okno.
-- [ ] Binárky okna v Releases.
+- [x] Binárky okna v Releases: každý archiv obsahuje `nearmc` i `nearmc-desktop`. Na Linuxu je okno sestavené na Ubuntu 22.04 (glibc 2.35), protože X11, Wayland a Vulkan načítá za běhu a statický musl to neumí. Na macOS je univerzální binárka přes lipo.
 
 ### Fáze 10: Editor a pluginy
 - Interní editor (`ropey`): undo/redo, bloky, hledání a nahrazení, kódování, konce řádků, klávesy podle FAR editoru. Volitelně zvýraznění syntaxe.

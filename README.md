@@ -173,18 +173,19 @@ stylu lynx: `→` vstoupí do adresáře, `←` vrátí o úroveň výš.
 ### Hotová binárka
 
 Na stránce [Releases](https://github.com/clusk/nearmc/releases) jsou archivy
-pro každou verzi:
+pro každou verzi. Od verze 0.10.0 je v každém archivu `nearmc` pro terminál
+a `nearmc-desktop`, tedy samostatné okno:
 
 | Soubor | Pro |
 |---|---|
-| `nearmc-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz` | Linux x86_64, staticky slinkovaný: běží na každé distribuci i ve WSL |
-| `nearmc-vX.Y.Z-x86_64-pc-windows-msvc.zip` | Windows x86_64 (zatím nevyzkoušené) |
+| `nearmc-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz` | Linux x86_64. `nearmc` je slinkovaný staticky, běží na každé distribuci i ve WSL. `nearmc-desktop` potřebuje glibc 2.35 nebo novější (Ubuntu 22.04, Debian 12) a grafiku přes Vulkan nebo OpenGL |
+| `nearmc-vX.Y.Z-x86_64-pc-windows-msvc.zip` | Windows x86_64. `nearmc-desktop.exe` se spouští dvojklikem, bez konzole |
 | `nearmc-vX.Y.Z-universal-apple-darwin.tar.gz` | macOS, Apple Silicon i Intel (zatím nevyzkoušené) |
 | `SHA256SUMS` | kontrolní součty |
 
 ```sh
 tar xzf nearmc-v*-x86_64-unknown-linux-musl.tar.gz
-install -m 755 nearmc-v*-x86_64-unknown-linux-musl/nearmc ~/.local/bin/
+install -m 755 nearmc-v*-x86_64-unknown-linux-musl/nearmc* ~/.local/bin/
 ```
 
 ### Ze zdrojových kódů
@@ -205,6 +206,26 @@ nearmc --version
 ```
 
 Úplný přehled kláves je v nápovědě pod `F1`.
+
+### Okno (nearmc-desktop)
+
+```sh
+nearmc-desktop [levý adresář] [pravý adresář]
+```
+
+Jsou to stejné panely a klávesy v samostatném okně, kreslené přes GPU
+(Vulkan, Metal, DirectX 12, případně OpenGL). Bez argumentů začíná tam, kde
+jste naposled skončili, jinak v domovském adresáři.
+
+- `Ctrl+O` ukáže zabudovaný terminál. Příkazy z příkazové řádky běží v něm,
+  v jednom trvalém shellu: bash a zsh, na Windows PowerShell nebo cmd
+  (`F9` → Shell).
+- Text v terminálu se vybírá myší a kopíruje přes `Ctrl+Shift+C` nebo
+  `Ctrl+C`, když je něco vybrané. Vkládá se přes `Ctrl+Shift+V`, `Shift+Ins`
+  nebo pravým tlačítkem.
+- Držený `Alt`, `Ctrl` nebo `Shift` přepne popisky na spodní liště (jako ve FAR).
+- `Ctrl+=` a `Ctrl+-` (nebo `Ctrl` s kolečkem) mění velikost písma. Písmo
+  se vybírá v `F9` → Písmo.
 
 ### Poznámky k Windows Terminalu
 
@@ -317,7 +338,8 @@ command = ["git status", "git stash list"]   # řádky se spustí po sobě
       a přidávání (v0.7.0); SFTP s ~/.ssh/config, agentem, klíči
       a ProxyJump (v0.8.0)
 - [x] **Fáze 8:** nastavení v `F9`, další palety, čeština i angličtina, profily kláves (v0.9.0)
-- [ ] **Fáze 9:** grafický frontend s GPU (okno na Linuxu, Windows a macOS)
+- [x] **Fáze 9:** okno `nearmc-desktop` s GPU pro Linux, Windows a macOS se zabudovaným terminálem,
+      výběrem textu, volbou shellu, plynulým posouváním a nastavením písma
 - [ ] **Fáze 10:** interní editor, pluginy v Rustu (později i ve WASM)
 - [ ] **Fáze 11:** balíčky: deb, rpm, AUR, Flatpak, winget, Homebrew
 

@@ -1,5 +1,7 @@
 # Pushing a tag vX.Y.Z builds nearmc for Linux, Windows and macOS and
 # publishes a GitHub release with the binaries and notes from CHANGELOG.md.
+# Each archive holds both programs: nearmc (terminal) and nearmc-desktop
+# (window).
 name: Release
 
 on:
@@ -62,16 +64,22 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The terminal one static (musl); the window needs glibc, because it
+          # loads X11, Wayland and Vulkan at run time. Ubuntu 22.04 keeps it
+          # to glibc 2.35, so it also runs on older distributions.
           - target: x86_64-unknown-linux-musl
-            os: ubuntu-latest
-            rust: x86_64-unknown-linux-musl
+            os: ubuntu-22.04
+            rust: x86_64-unknown-linux-musl x86_64-unknown-linux-gnu
+            desktop: x86_64-unknown-linux-gnu
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             rust: x86_64-pc-windows-msvc
+            desktop: x86_64-pc-windows-msvc
           # One job for both Macs: a universal binary made with lipo.
           - target: universal-apple-darwin
             os: macos-latest
             rust: aarch64-apple-darwin x86_64-apple-darwin
+            desktop: universal-apple-darwin
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -91,12 +99,17 @@ jobs:
       - name: Sestavení
         run: |
           if [ "${{ matrix.target }}" = universal-apple-darwin ]; then
-            for t in ${{ matrix.rust }}; do cargo build --release --locked -p nearmc-tui --target "$t"; done
+            for t in ${{ matrix.rust }}; do
+              cargo build --release --locked -p nearmc-tui -p nearmc-desktop --target "$t"
+            done
             mkdir -p target/universal-apple-darwin/release
-            lipo -create -output target/universal-apple-darwin/release/nearmc \
-              target/aarch64-apple-darwin/release/nearmc target/x86_64-apple-darwin/release/nearmc
+            for bin in nearmc nearmc-desktop; do
+              lipo -create -output "target/universal-apple-darwin/release/$bin" \
+                "target/aarch64-apple-darwin/release/$bin" "target/x86_64-apple-darwin/release/$bin"
+            done
           else
             cargo build --release --locked -p nearmc-tui --target ${{ matrix.target }}
+            cargo build --release --locked -p nearmc-desktop --target ${{ matrix.desktop }}
           fi
       - name: Balíček
         run: |
@@ -105,10 +118,12 @@ jobs:
           cp README.md CHANGELOG.md LICENSE "$name/"
           if [ "${{ runner.os }}" = Windows ]; then
             cp "target/${{ matrix.target }}/release/nearmc.exe" "$name/"
+            cp "target/${{ matrix.desktop }}/release/nearmc-desktop.exe" "$name/"
             7z a "$name.zip" "$name" > /dev/null
             echo "ASSET=$name.zip" >> "$GITHUB_ENV"
           else
             cp "target/${{ matrix.target }}/release/nearmc" "$name/"
+            cp "target/${{ matrix.desktop }}/release/nearmc-desktop" "$name/"
             tar czf "$name.tar.gz" "$name"
             echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
           fi
