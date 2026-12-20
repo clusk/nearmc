@@ -5,7 +5,9 @@ verze se řídí [sémantickým verzováním](https://semver.org/lang/cs/).
 
 ## [Nevydáno]
 
-Fáze 8: nastavení, palety, paměť mezi spuštěními, angličtina.
+## [0.9.0] – 2026-12-20
+
+Fáze 8: nastavení, palety a jejich barvy, paměť mezi spuštěními, angličtina, profily kláves.
 
 ### Přidáno
 - **Angličtina.** `F9` → „Jazyk · Language“: podle systému (`LANG`;
@@ -20,6 +22,9 @@ Fáze 8: nastavení, palety, paměť mezi spuštěními, angličtina.
 - **Profily kláves FAR a MC** (`F9` → Klávesy, v configu `keymap`).
   MC: `Ctrl+S` hledá, `F8` maže, dvouklávesové `Ctrl+X d/c/s/l/i/q/j/p`,
   `Alt+?` hledání souborů, `Alt+O`/`Alt+I` druhý panel, `Alt+.` skryté.
+- **Úprava barev palety** v `F9` → Upravit barvy…: 44 rolí se vzorkem
+  a kódem `#rrggbb`, změna je vidět a uložená hned, zvlášť pro každou paletu
+  (`[colors.dark]`, `[colors.far_blue]`…). „Vrátit výchozí barvy“ změny zruší.
 - **Vlastní klávesy** v `[keys]`: `"Ctrl+T" = "find"`, `"Ctrl+X d" = "compare"`,
   `"F8" = ""`. Chyby v nich se ukážou po spuštění. Platné klávesy jsou
   na konci nápovědy `F1` a v nápovědách menu `F9`.
@@ -306,7 +311,8 @@ První funkční prototyp v terminálu.
 - Menu umístění s disky (ve WSL `C:`, `D:`…), historie adresářů, myš.
 - Pět stylů čar a tři palety, nápověda `F1`, uložení nastavení.
 
-[Nevydáno]: https://github.com/clusk/nearmc/compare/v0.8.0...HEAD
+[Nevydáno]: https://github.com/clusk/nearmc/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/clusk/nearmc/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/clusk/nearmc/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/clusk/nearmc/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/clusk/nearmc/compare/v0.5.0...v0.6.0

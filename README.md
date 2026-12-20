@@ -135,7 +135,8 @@ stylu lynx: `→` vstoupí do adresáře, `←` vrátí o úroveň výš.
 **Vzhled**
 - 5 stylů čar: moderní, minimalistický, tučný, okrajový a FAR klasik.
   Ke každému 5 palet: tmavá, FAR modrá, světlá, MC a Dracula. Vše se přepíná v `F9`
-  a ukládá hned.
+  a ukládá hned. Jednotlivé barvy palety jdou upravit v `F9` → Upravit barvy…
+  (vzorek, `#rrggbb`, změna je vidět hned).
 - Barvy souborů podle masek, nastavitelné v configu.
 - Ikony ve dvou sadách. *Jednoduché* jsou běžné znaky, které umí každé písmo.
   *Nerd Font* potřebují písmo Nerd Font v terminálu.
@@ -248,6 +249,10 @@ masks = "*.md"
 view = "glow -p %f"                   # co pravidlo nemá, dodá další pravidlo
 edit = "code %f"                      # nebo výchozí chování
 
+[colors.dark]                         # vlastní barvy palety (F9 → Upravit barvy…)
+dir = "#ffcc00"                       # role: dir, exec, archive, cursor_bg,
+panel_bg = "#101418"                  # dialog_bg… (seznam v F9)
+
 [keys]                                # změny kláves k profilu
 "Ctrl+T" = "find"                     # klávesa → akce
 "Ctrl+X d" = "compare"                # dvě klávesy po sobě
@@ -304,7 +309,7 @@ command = ["git status", "git stash list"]   # řádky se spustí po sobě
 - [x] **Fáze 7:** archivy jako adresáře: procházení, rozbalení, vytváření
       a přidávání (v0.7.0); SFTP s ~/.ssh/config, agentem, klíči
       a ProxyJump (v0.8.0)
-- [ ] **Fáze 8:** nastavení v `F9`, další palety, čeština i angličtina
+- [x] **Fáze 8:** nastavení v `F9`, další palety, čeština i angličtina, profily kláves (v0.9.0)
 - [ ] **Fáze 9:** grafický frontend s GPU (okno na Linuxu, Windows a macOS)
 - [ ] **Fáze 10:** interní editor, pluginy v Rustu (později i ve WASM)
 - [ ] **Fáze 11:** balíčky: deb, rpm, AUR, Flatpak, winget, Homebrew

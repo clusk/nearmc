@@ -94,6 +94,9 @@ pub struct Config {
     /// `"F8" = ""` (nothing). Action names in [`crate::keymap::Action`].
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub keys: BTreeMap<String, String>,
+    /// Changed colors by palette: `[colors.dark]` `dir = "#ffcc00"`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub colors: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl Default for Config {
@@ -111,6 +114,7 @@ impl Default for Config {
             highlight: Highlight::defaults(),
             associations: Vec::new(),
             keys: BTreeMap::new(),
+            colors: BTreeMap::new(),
         }
     }
 }

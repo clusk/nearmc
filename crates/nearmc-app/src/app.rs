@@ -28,6 +28,7 @@ use crate::keys::{Key, KeyCode, Mouse, MouseKind};
 use crate::state::State;
 
 mod archive;
+mod colors;
 mod compare;
 mod find;
 mod remote;
@@ -109,6 +110,8 @@ enum InputPurpose {
     Mkdir,
     Select(bool),
     Filter(usize),
+    /// A palette color (index into `Palette::ROLES`).
+    Color(usize),
     /// Shift+F4: a new file for the editor.
     NewFile,
     /// Alt+F8/F5 in the viewer.
@@ -447,6 +450,7 @@ enum OptionItem {
     Icons,
     Language,
     Keys,
+    Colors,
     Help,
     Quit,
 }
@@ -467,6 +471,8 @@ enum MenuPurpose {
     Palettes,
     Languages,
     Keymaps,
+    /// F9 → colors of the palette.
+    Colors,
     Icons,
     Views,
     Sorts,
@@ -698,8 +704,10 @@ impl App {
         };
         app.load(0, options.left, None);
         app.load(1, options.right, None);
-        if !key_errors.is_empty() {
-            app.message(t!("Klávesy v config.toml", "Keys in config.toml"), key_errors);
+        let mut errors = key_errors;
+        errors.extend(app.apply_colors().into_iter().map(|e| tf!("barva {}", "color {}", e)));
+        if !errors.is_empty() {
+            app.message(t!("Chyby v config.toml", "Mistakes in config.toml"), errors);
         }
         app
     }
@@ -2634,6 +2642,10 @@ impl App {
 
     fn on_input(&mut self, text: &str, purpose: InputPurpose) -> Option<Request> {
         let purpose = match purpose {
+            InputPurpose::Color(role) => {
+                self.on_color_input(role, text);
+                return None;
+            }
             InputPurpose::Filter(side) => {
                 // An empty filter switches it off.
                 self.panels[side].set_filter(text);
@@ -2702,6 +2714,7 @@ impl App {
                 self.panels[a].select_mask(text.trim(), select, false);
             }
             InputPurpose::Filter(_)
+            | InputPurpose::Color(_)
             | InputPurpose::Secret(_)
             | InputPurpose::Connect(_)
             | InputPurpose::ConflictRename { .. }
@@ -2921,6 +2934,7 @@ impl App {
                 let menu = Menu::new("Jazyk · Language", items).with_selected(current);
                 self.layers.push(Layer::Menu(menu, MenuPurpose::Languages));
             }
+            Some(OptionItem::Colors) => self.colors_menu(1),
             Some(OptionItem::Keys) => {
                 let items = Profile::ALL.iter().map(|p| MenuItem::new(p.label(), p.hint())).collect();
                 let current = Profile::ALL.iter().position(|p| *p == self.keymap.profile).unwrap_or(0);
@@ -2950,6 +2964,7 @@ impl App {
             (OptionItem::UserMenu, t!("Uživatelské menu", "User menu"), self.keymap.hint(KeyAction::UserMenu)),
             (OptionItem::Style, t!("Styl čar", "Line style"), brief(self.theme.style.label())),
             (OptionItem::Palette, t!("Barvy", "Colors"), self.theme.palette.label().to_string()),
+            (OptionItem::Colors, t!("Upravit barvy…", "Edit colors…"), String::new()),
             (
                 OptionItem::View,
                 t!("Režim zobrazení", "View mode"),
@@ -2982,6 +2997,7 @@ impl App {
             MenuPurpose::Palettes => {
                 if let Some(palette) = PaletteKind::ALL.get(index) {
                     self.theme.set_palette(*palette);
+                    self.apply_colors();
                 }
             }
             MenuPurpose::Icons => {
@@ -3051,6 +3067,7 @@ impl App {
                 }
             }
             MenuPurpose::Options(actions) => return self.on_option(actions.get(index).copied()),
+            MenuPurpose::Colors => self.on_colors_menu(index),
             MenuPurpose::Styles
             | MenuPurpose::Palettes
             | MenuPurpose::Icons
@@ -3897,6 +3914,66 @@ edit = "vim %s -- %d"
         assert_eq!(Config::load(&config_path).keys.len(), 3, "[keys] are kept");
         press(&mut app, KeyCode::Char('r'), Mods::ALT);
         assert_eq!(app.quick.as_deref(), Some("r"));
+    }
+
+    /// F9 → Upravit barvy: a color changes at once, is saved for its
+    /// palette only and can be restored.
+    #[test]
+    fn editing_palette_colors() {
+        let dir = fixture();
+        let config = tempfile::tempdir().unwrap();
+        let config_path = config.path().join("config.toml");
+        let mut app = App::new(Options {
+            left: dir.path().to_path_buf(),
+            right: dir.path().to_path_buf(),
+            config_path: Some(config_path.clone()),
+            waker: None,
+        });
+        settle(&mut app);
+        let dir_role = nearmc_ui::theme::Palette::ROLES.iter().position(|r| *r == "dir").unwrap();
+        let red = nearmc_ui::theme::parse_hex("#ff0000").unwrap();
+        app.on_option(Some(OptionItem::Colors));
+        assert!(screen(&mut app).contains("Barvy: Tmavé"));
+        assert!(screen(&mut app).contains("adresáře"));
+        // Enter on "adresáře", a new value.
+        app.layers.pop();
+        app.on_colors_menu(dir_role + 1);
+        press(&mut app, KeyCode::Char('y'), Mods::CTRL);
+        type_text(&mut app, "#FF0000");
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        assert_eq!(app.theme.colors.dir, red);
+        assert!(screen(&mut app).contains("#ff0000*"), "back in the list, marked as changed");
+        let saved = Config::load(&config_path);
+        assert_eq!(saved.colors["dark"]["dir"], "#ff0000");
+        // Other palettes keep their colors; back to dark brings the change.
+        app.on_setting_menu(2, &MenuPurpose::Palettes);
+        assert_ne!(app.theme.colors.dir, red);
+        app.on_setting_menu(0, &MenuPurpose::Palettes);
+        assert_eq!(app.theme.colors.dir, red);
+        // Nonsense is refused, the color stays.
+        app.layers.clear();
+        app.on_colors_menu(dir_role + 1);
+        press(&mut app, KeyCode::Char('y'), Mods::CTRL);
+        type_text(&mut app, "červená");
+        press(&mut app, KeyCode::Enter, Mods::NONE);
+        assert!(screen(&mut app).contains("není barva"));
+        assert_eq!(app.theme.colors.dir, red);
+        // "Vrátit výchozí barvy".
+        app.layers.clear();
+        app.on_colors_menu(0);
+        assert_eq!(app.theme.colors.dir, nearmc_ui::theme::Palette::of(PaletteKind::Dark).dir);
+        assert!(Config::load(&config_path).colors.is_empty());
+        // Restarted with a color in the file: applied; a mistake is reported.
+        std::fs::write(&config_path, "[colors.dark]\ndir = \"#ff0000\"\nnic = \"#000000\"\n").unwrap();
+        let mut app = App::new(Options {
+            left: dir.path().to_path_buf(),
+            right: dir.path().to_path_buf(),
+            config_path: Some(config_path),
+            waker: None,
+        });
+        settle(&mut app);
+        assert_eq!(app.theme.colors.dir, red);
+        assert!(screen(&mut app).contains("nic = \"#000000\""));
     }
 
     #[test]

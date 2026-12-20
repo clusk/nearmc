@@ -530,7 +530,9 @@ Hotovo (rozpracované pro 0.9.0):
 
 - Profily kláves FAR a MC (`keymap.rs`): tabulka akcí s názvy pro config, klávesy jako `Stroke` (Shift u znaků je ve velikosti písmene), dvouklávesové příkazy (`Ctrl+X d`), změny v `[keys]` (prázdná akce klávesu uvolní). Dialogy, prohlížeč a základní pohyb v mapě nejsou. Klávesy, které píšou do příkazové řádky (znaky, Del, Backspace), platí jako příkazy jen při prázdné řádce. Nápověda F1 končí vygenerovaným seznamem platných kláves.
 
-Zbývá: úprava barev palety v F9.
+- Úprava barev palety v F9: tabulka 44 rolí (`Palette::ROLES`, `get`/`set` podle jména), změny v `[colors.<paleta>]` se kladou na vlastní barvy palety, takže každá paleta má svoje. Menu ukazuje vzorek barvy.
+
+Fáze 8 je hotová.
 
 ### Fáze 9: GPU frontend `nearmc-desktop` (≈3 týdny)
 - Terminálový frontend je hotový jako první (viz „Změna pořadí“).

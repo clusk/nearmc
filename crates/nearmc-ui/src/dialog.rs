@@ -3,7 +3,7 @@
 use nearmc_core::{t, tf};
 use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::Rect;
-use ratatui_core::style::Style;
+use ratatui_core::style::{Color, Style};
 
 use crate::draw;
 use crate::field::TextField;
@@ -168,12 +168,20 @@ pub struct MenuItem {
     pub hint: String,
     /// Pressing this key picks the item at once.
     pub hotkey: Option<char>,
+    /// A color sample before the hint (palette editing).
+    pub swatch: Option<Color>,
 }
 
 impl MenuItem {
     #[must_use]
     pub fn new(label: impl Into<String>, hint: impl Into<String>) -> Self {
-        Self { label: label.into(), hint: hint.into(), hotkey: None }
+        Self { label: label.into(), hint: hint.into(), hotkey: None, swatch: None }
+    }
+
+    #[must_use]
+    pub const fn with_swatch(mut self, color: Color) -> Self {
+        self.swatch = Some(color);
+        self
     }
 
     #[must_use]
@@ -340,7 +348,8 @@ impl Menu {
         // A filtered menu keeps the width of all its items: it does not jump.
         let every = self.filter.as_ref().map_or(&self.items, |f| &f.all);
         let label_w = every.iter().map(|i| draw::width(&i.label)).max().unwrap_or(0);
-        let hint_w = every.iter().map(|i| draw::width(&i.hint)).max().unwrap_or(0);
+        let hint_w =
+            every.iter().map(|i| draw::width(&i.hint) + if i.swatch.is_some() { 3 } else { 0 }).max().unwrap_or(0);
         let title = match self.query() {
             Some("") => tf!("{} · piš pro hledání", "{} · type to search", self.title),
             Some(query) => format!("{} · {query}▏", self.title),
@@ -380,11 +389,21 @@ impl Menu {
             };
             let w = usize::from(inner.width);
             let hint = &item.hint;
+            let swatch_w = if item.swatch.is_some() { 3 } else { 0 };
             let hint_room = draw::width(hint);
-            let label_room = w.saturating_sub(hint_room + 3);
-            let line =
-                format!(" {} {} ", draw::pad(&item.label, label_room, '…'), draw::fit_left(hint, hint_room, '…'));
+            let label_room = w.saturating_sub(hint_room + swatch_w + 3);
+            let line = format!(
+                " {} {}{} ",
+                draw::pad(&item.label, label_room, '…'),
+                " ".repeat(swatch_w),
+                draw::fit_left(hint, hint_room, '…')
+            );
             draw::text(buf, inner.x, y, &draw::pad(&line, w, '…'), inner.width, style);
+            if let Some(color) = item.swatch {
+                // Two cells of the color itself, before the hint.
+                let x = inner.x + u16::try_from(label_room + 2).unwrap_or(0);
+                draw::text(buf, x, y, "██", 2, Theme::style(color, style.bg.unwrap_or(c.dialog_bg)));
+            }
         }
     }
 }

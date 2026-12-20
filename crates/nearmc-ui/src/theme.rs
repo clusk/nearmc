@@ -108,6 +108,18 @@ pub enum PaletteKind {
 }
 
 impl PaletteKind {
+    /// The name in the configuration (`[colors.far_blue]`).
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::FarBlue => "far_blue",
+            Self::Light => "light",
+            Self::Mc => "mc",
+            Self::Dracula => "dracula",
+        }
+    }
+
     pub const ALL: [Self; 5] = [Self::Dark, Self::FarBlue, Self::Light, Self::Mc, Self::Dracula];
 
     #[must_use]
@@ -557,6 +569,104 @@ impl Palette {
     }
 }
 
+macro_rules! roles {
+    ($($field:ident => $cs:literal, $en:literal;)*) => {
+        impl Palette {
+            /// Names of the colors that can be changed (`[colors.<palette>]`).
+            pub const ROLES: &[&str] = &[$(stringify!($field),)*];
+
+            /// What a color is used for.
+            #[must_use]
+            pub fn role_label(role: &str) -> Option<&'static str> {
+                match role {
+                    $(stringify!($field) => Some(nearmc_core::t!($cs, $en)),)*
+                    _ => None,
+                }
+            }
+
+            #[must_use]
+            pub fn get(&self, role: &str) -> Option<Color> {
+                match role {
+                    $(stringify!($field) => Some(self.$field),)*
+                    _ => None,
+                }
+            }
+
+            /// Changes a color; `false` for an unknown name.
+            pub fn set(&mut self, role: &str, color: Color) -> bool {
+                match role {
+                    $(stringify!($field) => self.$field = color,)*
+                    _ => return false,
+                }
+                true
+            }
+        }
+    };
+}
+
+roles! {
+    screen_bg => "pozadí obrazovky", "screen background";
+    panel_bg => "pozadí panelu", "panel background";
+    panel_fg => "text panelu", "panel text";
+    border => "rámeček panelu", "panel frame";
+    border_active => "rámeček aktivního panelu", "active panel frame";
+    title => "titulek panelu", "panel title";
+    title_active_fg => "titulek aktivního panelu", "active panel title";
+    title_active_bg => "pozadí titulku aktivního panelu", "active panel title background";
+    header => "záhlaví sloupců", "column headers";
+    dir => "adresáře", "folders";
+    exec => "spustitelné soubory", "executables";
+    link => "odkazy", "links";
+    broken => "rozbité odkazy", "broken links";
+    hidden => "skryté soubory", "hidden files";
+    archive => "archivy", "archives";
+    media => "média", "media";
+    doc => "dokumenty", "documents";
+    code => "zdrojové kódy", "source code";
+    temp => "dočasné soubory", "temporary files";
+    cursor_fg => "text pod kurzorem", "cursor text";
+    cursor_bg => "kurzor", "cursor";
+    selected => "označené soubory", "selected files";
+    status => "stavový řádek panelu", "panel status line";
+    info => "informace", "information";
+    cmd_fg => "příkazová řádka", "command line";
+    cmd_bg => "pozadí příkazové řádky", "command line background";
+    prompt => "prompt", "prompt";
+    key_num_fg => "čísla kláves dole", "key numbers";
+    key_num_bg => "pozadí čísel kláves", "key numbers background";
+    key_label_fg => "popisky kláves", "key labels";
+    key_label_bg => "pozadí popisků kláves", "key labels background";
+    dialog_fg => "text dialogu", "dialog text";
+    dialog_bg => "pozadí dialogu", "dialog background";
+    dialog_border => "rámeček dialogu", "dialog frame";
+    dialog_title => "titulek dialogu", "dialog title";
+    input_fg => "text vstupního pole", "input text";
+    input_bg => "pozadí vstupního pole", "input background";
+    focus_fg => "text vybrané položky", "focused item text";
+    focus_bg => "vybraná položka", "focused item";
+    button_fg => "text tlačítka", "button text";
+    button_bg => "tlačítko", "button";
+    danger_fg => "text varování", "warning text";
+    danger_bg => "pozadí varování", "warning background";
+    danger_border => "rámeček varování", "warning frame";
+}
+
+/// `#rrggbb` to a color.
+#[must_use]
+pub fn parse_hex(text: &str) -> Option<Color> {
+    let hex = text.trim().strip_prefix('#')?;
+    u32::from_str_radix(hex, 16).ok().filter(|_| hex.len() == 6 && hex.is_ascii()).map(rgb)
+}
+
+/// A color as `#rrggbb` (`?` for colors that are not RGB).
+#[must_use]
+pub fn hex(color: Color) -> String {
+    match color {
+        Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+        _ => "?".to_string(),
+    }
+}
+
 /// A highlighting rule as written in the configuration: masks and a color,
 /// either a palette role (`archive`, `media`, `doc`, `code`, `temp`, `exec`,
 /// `link`, `hidden`, `dir`, `broken`, `selected`, `fg`) or `#rrggbb`.
@@ -612,9 +722,8 @@ enum ColorRef {
 impl ColorRef {
     fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
-        if let Some(hex) = text.strip_prefix('#') {
-            let value = u32::from_str_radix(hex, 16).ok().filter(|_| hex.len() == 6)?;
-            return Some(Self::Rgb(rgb(value)));
+        if text.starts_with('#') {
+            return parse_hex(text).map(Self::Rgb);
         }
         Some(match text.to_ascii_lowercase().as_str() {
             "archive" => Self::Archive,
@@ -712,6 +821,20 @@ impl Theme {
         self.colors = Palette::of(palette);
     }
 
+    /// The palette's own colors with these changed (role → `#rrggbb`);
+    /// returns what it did not understand.
+    pub fn set_colors<'a>(&mut self, changes: impl IntoIterator<Item = (&'a String, &'a String)>) -> Vec<String> {
+        self.colors = Palette::of(self.palette);
+        let mut errors = Vec::new();
+        for (role, value) in changes {
+            match parse_hex(value) {
+                Some(color) if self.colors.set(role, color) => {}
+                _ => errors.push(format!("{role} = \"{value}\"")),
+            }
+        }
+        errors
+    }
+
     /// Color of the first highlighting rule matching `name`.
     #[must_use]
     pub fn highlight(&self, name: &str) -> Option<Color> {
@@ -734,6 +857,28 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roles_and_changes() {
+        assert_eq!(Palette::ROLES.len(), 44);
+        let p = Palette::of(PaletteKind::Dark);
+        for role in Palette::ROLES {
+            assert!(p.get(role).is_some() && Palette::role_label(role).is_some(), "{role}");
+        }
+        assert_eq!(hex(p.dir), "#e6eaf2");
+        assert_eq!(parse_hex(" #E6EAF2 "), Some(p.dir));
+        assert_eq!(parse_hex("#e6eaf"), None);
+        let mut theme = Theme::new(LineStyle::Modern, PaletteKind::Dark);
+        let changes: Vec<(String, String)> =
+            [("dir", "#ff0000"), ("nic", "#000000"), ("exec", "zelená")].map(|(a, b)| (a.into(), b.into())).into();
+        let errors = theme.set_colors(changes.iter().map(|(a, b)| (a, b)));
+        assert_eq!(theme.colors.dir, Color::Rgb(255, 0, 0));
+        assert_eq!(theme.colors.exec, p.exec);
+        assert_eq!(errors, ["nic = \"#000000\"", "exec = \"zelená\""]);
+        // Back to the palette's own colors.
+        theme.set_colors([]);
+        assert_eq!(theme.colors.dir, p.dir);
+    }
 
     #[test]
     fn highlighting_rules() {
