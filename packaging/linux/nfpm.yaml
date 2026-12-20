@@ -1,10 +1,11 @@
-# deb, rpm and Arch packages of nearmc, built by the release workflow:
-#   VERSION=0.11.0 NEARMC_TUI=… NEARMC_DESKTOP=… nfpm package -f packaging/linux/nfpm.yaml -p deb
-# Paths are relative to the repository root.
+# deb, rpm and Arch packages of nearmc, built by packaging/linux/package.sh,
+# which puts the version and the two programs' paths in place of @VERSION@,
+# @TUI@ and @DESKTOP@ (nfpm does not expand variables in file paths).
+# Other paths are relative to the repository root.
 name: nearmc
 arch: amd64
 platform: linux
-version: ${VERSION}
+version: "@VERSION@"
 release: 1
 section: utils
 priority: optional
@@ -42,11 +43,11 @@ overrides:
       - gcc-libs
 
 contents:
-  - src: ${NEARMC_TUI}
+  - src: "@TUI@"
     dst: /usr/bin/nearmc
     file_info:
       mode: 0755
-  - src: ${NEARMC_DESKTOP}
+  - src: "@DESKTOP@"
     dst: /usr/bin/nearmc-desktop
     file_info:
       mode: 0755

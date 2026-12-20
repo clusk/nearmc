@@ -28,9 +28,11 @@ else
   tar xzf "$work/$file" -C "$work" nfpm
   nfpm="$work/nfpm"
 fi
-export VERSION="$version" NEARMC_TUI="$tui" NEARMC_DESKTOP="$desktop"
+sed -e "s|@VERSION@|$version|" -e "s|@TUI@|$tui|" -e "s|@DESKTOP@|$desktop|" \
+  -e "s|src: packaging/|src: $root/packaging/|" -e "s|src: LICENSE|src: $root/LICENSE|" \
+  -e "s|src: README.md|src: $root/README.md|" packaging/linux/nfpm.yaml > "$work/nfpm.yaml"
 for packager in deb rpm archlinux; do
-  "$nfpm" package -f packaging/linux/nfpm.yaml -p "$packager" -t "$out/"
+  "$nfpm" package -f "$work/nfpm.yaml" -p "$packager" -t "$out/"
 done
 
 # The AppImage: the window, with the terminal program beside it.
