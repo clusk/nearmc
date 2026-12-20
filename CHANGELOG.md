@@ -5,6 +5,21 @@ verze se řídí [sémantickým verzováním](https://semver.org/lang/cs/).
 
 ## [Nevydáno]
 
+Fáze 8: nastavení, palety, paměť mezi spuštěními, angličtina.
+
+### Přidáno
+- **Angličtina.** `F9` → „Jazyk · Language“: podle systému (`LANG`;
+  prázdné, `C` a `POSIX` znamenají češtinu), čeština, angličtina. Přeložené
+  je celé rozhraní včetně nápovědy, prohlížeče, chybových hlášek
+  a výchozího uživatelského menu. V configu `language = "auto" | "cs" | "en"`.
+- **Palety MC a Dracula**, celkem pět.
+- **Paměť mezi spuštěními** v `~/.config/nearmc/state.toml`: historie
+  příkazů, adresářů obou panelů a polí v dialozích, aktivní panel a adresář
+  pravého panelu (levý začíná tam, kde stojí shell).
+
+### Změněno
+- Nastavení z `F9` se ukládá hned po výběru, ne až při ukončení.
+
 ## [0.8.0] – 2026-12-20
 
 Fáze 7, druhý krok: SFTP.

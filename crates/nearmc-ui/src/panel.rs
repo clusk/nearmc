@@ -4,8 +4,9 @@
 
 use std::path::Path;
 
-use nearmc_core::format::{self, plural};
+use nearmc_core::format::{self, plural_t};
 use nearmc_core::{Column, ColumnSpec, Entry, EntryKind, Panel, ViewSpec};
+use nearmc_core::{t, tf};
 use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::Rect;
 use ratatui_core::style::{Color, Modifier, Style};
@@ -171,7 +172,7 @@ pub fn render(
     let rows = usize::from(list.height);
     let entries = panel.entries();
     if entries.is_empty() || (panel.loading && entries.len() <= 1) {
-        let note = if panel.loading { "Načítám…" } else { "" };
+        let note = if panel.loading { t!("Načítám…", "Loading…") } else { "" };
         let style = Theme::style(c.header, c.panel_bg);
         draw::text(buf, inner_x, list.y + list.height / 2, &draw::center(note, usize::from(inner_w)), inner_w, style);
     }
@@ -330,7 +331,7 @@ pub fn display_path(path: &Path, home: Option<&Path>) -> String {
 
 fn size_text(entry: &Entry) -> String {
     match entry.kind {
-        EntryKind::Parent => "<NAHORU>".to_string(),
+        EntryKind::Parent => t!("<NAHORU>", "<UP>").to_string(),
         EntryKind::Dir => entry.dir_size.map_or_else(|| "<DIR>".to_string(), format::size_short),
         EntryKind::Symlink { to_dir: true, .. } => "<LINK>".to_string(),
         EntryKind::Symlink { broken: true, .. } => "<?>".to_string(),
@@ -577,9 +578,10 @@ fn footer(buf: &mut Buffer, area: Rect, panel: &Panel, theme: &Theme) {
     let (text, style) = if selection.files + selection.dirs > 0 {
         let n = selection.files + selection.dirs;
         (
-            format!(
+            tf!(
                 " Vybráno {n} {}: {} ",
-                plural(n, "položka", "položky", "položek"),
+                " Selected {n} {}: {} ",
+                plural_t(n, ["položka", "položky", "položek"], ["item", "items"]),
                 format::size_short(selection.bytes)
             ),
             Theme::bold(c.selected, c.panel_bg),
@@ -590,7 +592,7 @@ fn footer(buf: &mut Buffer, area: Rect, panel: &Panel, theme: &Theme) {
             format!(
                 " {} {}, {} ",
                 totals.files,
-                plural(totals.files, "soubor", "soubory", "souborů"),
+                plural_t(totals.files, ["soubor", "soubory", "souborů"], ["file", "files"]),
                 format::size_short(totals.bytes)
             ),
             Theme::style(c.info, c.panel_bg),
@@ -609,10 +611,10 @@ pub fn quick_search(buf: &mut Buffer, area: Rect, pattern: &str, theme: &Theme) 
     let style = Theme::style(c.dialog_fg, c.dialog_bg);
     draw::fill(buf, rect, style);
     draw::frame(buf, rect, &theme.lines.dialog, Theme::style(c.dialog_border, c.dialog_bg));
-    let title = " Rychlé hledání ";
+    let title = t!(" Rychlé hledání ", " Quick search ");
     let title_w = u16::try_from(draw::width(title)).unwrap_or(0).min(rect.width.saturating_sub(4));
     draw::text(buf, rect.x + 2, rect.y, title, title_w, Theme::bold(c.dialog_title, c.dialog_bg));
-    let hint = " ↑↓ další · Enter vstoupit · Esc ";
+    let hint = t!(" ↑↓ další · Enter vstoupit · Esc ", " ↑↓ next · Enter open · Esc ");
     let hint_w = u16::try_from(draw::width(hint)).unwrap_or(0);
     if rect.width > hint_w + title_w + 6 {
         draw::text(buf, rect.right() - hint_w - 2, rect.y + 2, hint, hint_w, Theme::style(c.header, c.dialog_bg));

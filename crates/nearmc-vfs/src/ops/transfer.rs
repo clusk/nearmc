@@ -10,6 +10,8 @@ use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use nearmc_core::t;
+
 use super::{
     Answer, Cancelled, Conflict, Control, Ctx, Report, Resolution, Stop, TreeSize, Ui, data, meta, misc, step,
 };
@@ -69,7 +71,9 @@ pub fn transfer(
     let into = into || sources.len() > 1;
     if into
         && !target.is_dir()
-        && ctx.attempt(target, "Nelze vytvořit adresář", |_| fs::create_dir_all(target)).is_err()
+        && ctx
+            .attempt(target, t!("Nelze vytvořit adresář", "Cannot create folder"), |_| fs::create_dir_all(target))
+            .is_err()
     {
         return ctx.into_report(0);
     }
@@ -80,7 +84,7 @@ pub fn transfer(
         let dest = match (into, source.file_name()) {
             (true, Some(name)) => target.join(name),
             (true, None) => {
-                ctx.fail(source, "neplatný název zdroje");
+                ctx.fail(source, t!("neplatný název zdroje", "invalid source name"));
                 continue;
             }
             (false, _) => target.to_path_buf(),
@@ -124,7 +128,9 @@ pub fn transfer(
 
 /// Refuses copying something onto itself or a directory into itself.
 fn precheck(source: &Path, dest: &Path, follow: bool) -> Result<(), String> {
-    let Ok(meta) = fs::symlink_metadata(source) else { return Err("zdroj neexistuje".to_string()) };
+    let Ok(meta) = fs::symlink_metadata(source) else {
+        return Err(t!("zdroj neexistuje", "the source does not exist").to_string());
+    };
     // Where the entry itself is (its parent resolved), not where a link points.
     let place = |path: &Path| -> Option<PathBuf> {
         let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -132,13 +138,13 @@ fn precheck(source: &Path, dest: &Path, follow: bool) -> Result<(), String> {
     };
     let (Some(from), Some(to)) = (place(source), place(dest)) else { return Ok(()) };
     if from == to {
-        return Err("zdroj a cíl jsou totéž".to_string());
+        return Err(t!("zdroj a cíl jsou totéž", "source and target are the same").to_string());
     }
     let is_dir = meta.is_dir() || (follow && meta.file_type().is_symlink() && source.is_dir());
     if is_dir {
         let real = fs::canonicalize(source).unwrap_or(from);
         if to.starts_with(&real) {
-            return Err("adresář nelze kopírovat do sebe sama".to_string());
+            return Err(t!("adresář nelze kopírovat do sebe sama", "cannot copy a folder into itself").to_string());
         }
     }
     Ok(())
@@ -170,7 +176,7 @@ impl Transfer<'_> {
     /// Copies or moves one entry. `Ok(true)` when everything of it arrived
     /// (and, for a move, left the source).
     fn put(&mut self, src: &Path, dst: &Path) -> Result<bool, Cancelled> {
-        let meta = match self.ctx.attempt(src, "Nelze načíst", |_| fs::symlink_metadata(src)) {
+        let meta = match self.ctx.attempt(src, t!("Nelze načíst", "Cannot read"), |_| fs::symlink_metadata(src)) {
             Ok(meta) => meta,
             Err(Stop::Cancel) => return Err(Cancelled),
             Err(_) => {
@@ -195,7 +201,13 @@ impl Transfer<'_> {
         } else if kind.is_file() {
             self.put_file(src, dst, &meta)
         } else {
-            self.ctx.fail(src, "speciální soubor (zařízení, roura, socket) se nekopíruje");
+            self.ctx.fail(
+                src,
+                t!(
+                    "speciální soubor (zařízení, roura, socket) se nekopíruje",
+                    "special files (devices, pipes, sockets) are not copied"
+                ),
+            );
             Ok(false)
         };
         self.ctx.finish();
@@ -213,7 +225,7 @@ impl Transfer<'_> {
             if !case_only {
                 return Ok(None);
             }
-            return match self.ctx.attempt(src, "Nelze přejmenovat", |_| fs::rename(src, dst)) {
+            return match self.ctx.attempt(src, t!("Nelze přejmenovat", "Cannot rename"), |_| fs::rename(src, dst)) {
                 Ok(()) => {
                     self.ctx.account(misc::measure(dst, self.ctx.control()));
                     Ok(Some(true))
@@ -225,11 +237,14 @@ impl Transfer<'_> {
                 }
             };
         }
-        let renamed = self.ctx.attempt(src, "Nelze přesunout", |_| match misc::rename_noreplace(src, dst) {
-            Ok(()) => Ok(true),
-            Err(err) if matches!(err.kind(), io::ErrorKind::CrossesDevices | io::ErrorKind::AlreadyExists) => Ok(false),
-            Err(err) => Err(err),
-        });
+        let renamed =
+            self.ctx.attempt(src, t!("Nelze přesunout", "Cannot move"), |_| match misc::rename_noreplace(src, dst) {
+                Ok(()) => Ok(true),
+                Err(err) if matches!(err.kind(), io::ErrorKind::CrossesDevices | io::ErrorKind::AlreadyExists) => {
+                    Ok(false)
+                }
+                Err(err) => Err(err),
+            });
         match renamed {
             Ok(true) => {
                 self.ctx.account(misc::measure(dst, self.ctx.control()));
@@ -248,17 +263,18 @@ impl Transfer<'_> {
         self.ctx.begin(src, Some(dst), 0);
         let id = file_id(meta);
         if id.is_some_and(|id| self.stack.contains(&id)) {
-            self.ctx.fail(src, "odkaz vede do sebe sama (smyčka)");
+            self.ctx.fail(src, t!("odkaz vede do sebe sama (smyčka)", "the link points to itself (loop)"));
             self.ctx.finish();
             return Ok(false);
         }
-        let created = match self.ctx.attempt(dst, "Nelze vytvořit adresář", |_| make_dir(dst)) {
-            Ok(created) => created,
-            Err(Stop::Cancel) => return Err(Cancelled),
-            Err(_) => return Ok(self.skip_tree(src)),
-        };
+        let created =
+            match self.ctx.attempt(dst, t!("Nelze vytvořit adresář", "Cannot create folder"), |_| make_dir(dst)) {
+                Ok(created) => created,
+                Err(Stop::Cancel) => return Err(Cancelled),
+                Err(_) => return Ok(self.skip_tree(src)),
+            };
         self.ctx.finish();
-        let names = match self.ctx.attempt(src, "Nelze číst adresář", |_| list(src)) {
+        let names = match self.ctx.attempt(src, t!("Nelze číst adresář", "Cannot read folder"), |_| list(src)) {
             Ok(names) => names,
             Err(Stop::Cancel) => return Err(Cancelled),
             Err(_) => return Ok(self.skip_tree(src)),
@@ -279,7 +295,11 @@ impl Transfer<'_> {
         }
         if self.mode == Mode::Move && complete {
             // Skipped children stay in the source, and so does the directory.
-            step!(self.ctx.attempt(src, "Nelze odstranit zdrojový adresář", |_| fs::remove_dir(src)));
+            step!(self.ctx.attempt(
+                src,
+                t!("Nelze odstranit zdrojový adresář", "Cannot remove the source folder"),
+                |_| fs::remove_dir(src)
+            ));
         }
         Ok(complete)
     }
@@ -294,7 +314,8 @@ impl Transfer<'_> {
     }
 
     fn put_link(&mut self, src: &Path, dst: &Path, meta: &Metadata) -> Result<bool, Cancelled> {
-        let target = step!(self.ctx.attempt(src, "Nelze přečíst odkaz", |_| fs::read_link(src)));
+        let target =
+            step!(self.ctx.attempt(src, t!("Nelze přečíst odkaz", "Cannot read link"), |_| fs::read_link(src)));
         let mut dst = dst.to_path_buf();
         let write = self.resolve(src, &mut dst, meta)?;
         if write == Write::Skip {
@@ -302,7 +323,7 @@ impl Transfer<'_> {
         }
         self.ctx.retarget(&dst);
         let dir = link_to_dir(src, meta);
-        step!(self.ctx.attempt(&dst, "Nelze vytvořit odkaz", |_| {
+        step!(self.ctx.attempt(&dst, t!("Nelze vytvořit odkaz", "Cannot create link"), |_| {
             if write == Write::Replace {
                 // Made aside and renamed over: the old entry stays until then.
                 let tmp = misc::temp_name(&dst);
@@ -318,7 +339,10 @@ impl Transfer<'_> {
             meta::apply(src, &dst, meta, true);
         }
         if self.mode == Mode::Move {
-            step!(self.ctx.attempt(src, "Nelze odstranit zdroj", |_| fs::remove_file(src)));
+            step!(
+                self.ctx
+                    .attempt(src, t!("Nelze odstranit zdroj", "Cannot remove the source"), |_| fs::remove_file(src))
+            );
         }
         Ok(true)
     }
@@ -354,7 +378,7 @@ impl Transfer<'_> {
             }
         }
         let (preserve, sync) = (self.preserve, self.mode == Mode::Move);
-        step!(self.ctx.attempt(&dst, "Nelze zkopírovat", |ctx| {
+        step!(self.ctx.attempt(&dst, t!("Nelze zkopírovat", "Cannot copy"), |ctx| {
             ctx.rewind();
             match write {
                 Write::Append => data::append(ctx, src, &dst, sync),
@@ -373,7 +397,10 @@ impl Transfer<'_> {
             self.links.insert(id, dst);
         }
         if self.mode == Mode::Move {
-            step!(self.ctx.attempt(src, "Nelze odstranit zdroj", |_| fs::remove_file(src)));
+            step!(
+                self.ctx
+                    .attempt(src, t!("Nelze odstranit zdroj", "Cannot remove the source"), |_| fs::remove_file(src))
+            );
         }
         Ok(true)
     }
@@ -383,11 +410,14 @@ impl Transfer<'_> {
         loop {
             let Ok(dst_meta) = fs::symlink_metadata(&*dst) else { return Ok(Write::New) };
             if same_file(src, meta, dst, &dst_meta) {
-                self.ctx.fail(src, "zdroj a cíl jsou tentýž soubor");
+                self.ctx.fail(src, t!("zdroj a cíl jsou tentýž soubor", "source and target are the same file"));
                 return Ok(Write::Skip);
             }
             if dst_meta.is_dir() {
-                self.ctx.fail(dst, "v cíli je adresář stejného jména");
+                self.ctx.fail(
+                    dst,
+                    t!("v cíli je adresář stejného jména", "a folder with the same name exists in the target"),
+                );
                 return Ok(Write::Skip);
             }
             let can_append = meta.is_file() && dst_meta.is_file();
@@ -447,7 +477,10 @@ fn make_dir(dst: &Path) -> io::Result<bool> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => fs::create_dir(dst).map(|()| true),
         Err(err) => Err(err),
         Ok(meta) if meta.is_dir() || (meta.file_type().is_symlink() && dst.is_dir()) => Ok(false),
-        Ok(_) => Err(io::Error::new(io::ErrorKind::AlreadyExists, "v cíli je soubor stejného jména")),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            t!("v cíli je soubor stejného jména", "a file with the same name exists in the target"),
+        )),
     }
 }
 

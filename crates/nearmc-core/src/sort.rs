@@ -32,13 +32,13 @@ impl SortKey {
     }
 
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Name => "Název",
-            Self::Extension => "Přípona",
-            Self::Modified => "Čas změny",
-            Self::Size => "Velikost",
-            Self::Unsorted => "Neřazeno",
+            Self::Name => crate::t!("Název", "Name"),
+            Self::Extension => crate::t!("Přípona", "Extension"),
+            Self::Modified => crate::t!("Čas změny", "Modification time"),
+            Self::Size => crate::t!("Velikost", "Size"),
+            Self::Unsorted => crate::t!("Neřazeno", "Unsorted"),
         }
     }
 

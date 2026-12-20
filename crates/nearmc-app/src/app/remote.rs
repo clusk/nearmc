@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 
+use nearmc_core::{t, tf};
 use nearmc_net::{NetError, Prompter, Settings};
 use nearmc_ui::dialog::{ConfirmDialog, InputDialog, MenuItem};
 use nearmc_vfs::ops::{self, DeleteMode, Existing, Mode};
@@ -48,11 +49,15 @@ impl Prompter for Asker {
     fn trust_host_key(&self, server: &str, algorithm: &str, fingerprint: &str) -> bool {
         let (reply, answer) = channel();
         let lines = vec![
-            format!("Server {server} zatím neznáme."),
-            format!("Jeho klíč {algorithm}:"),
+            tf!("Server {} zatím neznáme.", "The server {} is not known yet.", server),
+            tf!("Jeho klíč {}:", "Its {} key:", algorithm),
             fingerprint.to_string(),
-            "Ověřte otisk jinou cestou (správce, web). Důvěřovat mu".to_string(),
-            "a zapsat ho do ~/.ssh/known_hosts?".to_string(),
+            t!(
+                "Ověřte otisk jinou cestou (správce, web). Důvěřovat mu",
+                "Verify the fingerprint another way (admin, web). Trust it"
+            )
+            .to_string(),
+            t!("a zapsat ho do ~/.ssh/known_hosts?", "and add it to ~/.ssh/known_hosts?").to_string(),
         ];
         if self.tx.send(Bg::HostKey { lines, reply }).is_err() {
             return false;
@@ -82,11 +87,15 @@ pub(super) fn server_items() -> Vec<(MenuItem, PathBuf)> {
     let mut items: Vec<(MenuItem, PathBuf)> = names
         .into_iter()
         .map(|name| {
-            let hint = if nearmc_net::remote::get(&name).is_some() { "SFTP, připojeno" } else { "SFTP" };
+            let hint = if nearmc_net::remote::get(&name).is_some() {
+                t!("SFTP, připojeno", "SFTP, connected")
+            } else {
+                "SFTP"
+            };
             (MenuItem::new(format!("⇅   {name}"), hint), paths::path_of(&name, "/"))
         })
         .collect();
-    items.push((MenuItem::new("+   Nové připojení SFTP…", ""), new_connection_item()));
+    items.push((MenuItem::new(t!("+   Nové připojení SFTP…", "+   New SFTP connection…"), ""), new_connection_item()));
     items
 }
 
@@ -106,8 +115,16 @@ impl App {
             "Server",
             vec![
                 what.to_string(),
-                "Na serveru jde procházet, kopírovat a přesouvat (F5, F6),".to_string(),
-                "přejmenovat (Shift+F6), vytvořit adresář (F7) a mazat (F8).".to_string(),
+                t!(
+                    "Na serveru jde procházet, kopírovat a přesouvat (F5, F6),",
+                    "On a server you can browse, copy and move (F5, F6),"
+                )
+                .to_string(),
+                t!(
+                    "přejmenovat (Shift+F6), vytvořit adresář (F7) a mazat (F8).",
+                    "rename (Shift+F6), make folders (F7) and delete (F8)."
+                )
+                .to_string(),
             ],
             false,
         );
@@ -151,7 +168,10 @@ impl App {
                 self.panels[side].loading = false;
                 // The user said no themselves: nothing to explain.
                 if !matches!(err, NetError::Cancelled | NetError::HostKeyRejected { .. }) {
-                    self.message("Připojení", vec![format!("Nelze se připojit k {name}"), err.to_string()]);
+                    self.message(
+                        t!("Připojení", "Connection"),
+                        vec![tf!("Nelze se připojit k {}", "Cannot connect to {}", name), err.to_string()],
+                    );
                 }
                 if self.panels[side].entries().is_empty() {
                     let fallback = self.home.clone().unwrap_or_else(|| PathBuf::from("/"));
@@ -162,7 +182,12 @@ impl App {
     }
 
     pub(super) fn host_key_dialog(&mut self, lines: Vec<String>, reply: Sender<bool>) {
-        let mut dialog = ConfirmDialog::new("Neznámý server", lines, &["Důvěřovat", "Odmítnout"], true);
+        let mut dialog = ConfirmDialog::new(
+            t!("Neznámý server", "Unknown server"),
+            lines,
+            t!(&["Důvěřovat", "Odmítnout"], &["Trust", "Reject"]),
+            true,
+        );
         // Enter alone must not trust a stranger.
         dialog.focus = 1;
         self.layers.push(Layer::Confirm(dialog, ConfirmPurpose::HostKey(reply)));
@@ -175,8 +200,11 @@ impl App {
     /// "Nové připojení SFTP…" in the location menu.
     pub(super) fn connect_dialog(&mut self, side: usize) {
         let dialog = InputDialog::new(
-            "Připojit k serveru (SFTP)",
-            "[uživatel@]server[:port][/adresář], nebo název z ~/.ssh/config:",
+            t!("Připojit k serveru (SFTP)", "Connect to server (SFTP)"),
+            t!(
+                "[uživatel@]server[:port][/adresář], nebo název z ~/.ssh/config:",
+                "[user@]server[:port][/folder], or a name from ~/.ssh/config:"
+            ),
             "",
         );
         self.layers.push(Layer::Input(dialog, InputPurpose::Connect(side)));
@@ -222,8 +250,13 @@ impl App {
         let in_archive = sources.iter().filter_map(|s| s.parent()).any(|p| super::archive::split(p).is_some());
         if in_archive || super::archive::split(&target).is_some() {
             let lines = vec![
-                "Mezi archivem a serverem zatím kopírovat neumím.".to_string(),
-                "Rozbalte nebo stáhněte soubory nejdřív k sobě.".to_string(),
+                t!(
+                    "Mezi archivem a serverem zatím kopírovat neumím.",
+                    "Copying between an archive and a server is not supported yet."
+                )
+                .to_string(),
+                t!("Rozbalte nebo stáhněte soubory nejdřív k sobě.", "Unpack or download the files locally first.")
+                    .to_string(),
             ];
             self.message(title, lines);
             return;
@@ -239,15 +272,24 @@ impl App {
 
     /// F8 on a server: there is no trash, so it deletes for good.
     pub(super) fn remote_delete_dialog(&mut self, paths: Vec<PathBuf>, what: &str) {
-        let lines = vec![format!("Na serveru není koš: trvale smazat {what}?"), "Nelze vrátit.".to_string()];
-        let dialog = ConfirmDialog::new("Trvale smazat", lines, &["Smazat", "Zrušit"], true);
+        let lines = vec![
+            tf!("Na serveru není koš: trvale smazat {}?", "A server has no trash: delete {} permanently?", what),
+            t!("Nelze vrátit.", "This cannot be undone.").to_string(),
+        ];
+        let dialog = ConfirmDialog::new(
+            t!("Trvale smazat", "Delete permanently"),
+            lines,
+            t!(&["Smazat", "Zrušit"], &["Delete", "Cancel"]),
+            true,
+        );
         let side = self.active;
         let purpose = ConfirmPurpose::Delete { paths, mode: DeleteMode::Permanent, side };
         self.layers.push(Layer::Confirm(dialog, purpose));
     }
 
     pub(super) fn start_remote_delete(&mut self, paths: Vec<PathBuf>, side: usize) {
-        self.start_job(JobKind::Delete(DeleteMode::Permanent), "Mazání", side, None, move |control, ui| {
+        let title = t!("Mazání", "Delete");
+        self.start_job(JobKind::Delete(DeleteMode::Permanent), title, side, None, move |control, ui| {
             paths::delete(&paths, control, ui)
         });
     }
@@ -259,7 +301,7 @@ impl App {
             .ok()
             .and_then(|rest| rest.components().next())
             .map(|c| c.as_os_str().to_os_string());
-        self.start_job(JobKind::Mkdir, "Nový adresář", side, focus, move |_, _| {
+        self.start_job(JobKind::Mkdir, t!("Nový adresář", "Make folder"), side, focus, move |_, _| {
             let mut report = ops::Report::default();
             match paths::mkdir_all(&path) {
                 Ok(()) => report.done = 1,

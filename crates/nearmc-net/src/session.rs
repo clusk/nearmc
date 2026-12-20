@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use nearmc_core::{t, tf};
 use russh::client::{self, AuthResult, KeyboardInteractiveAuthResponse};
 use russh::keys::agent::AgentIdentity;
 use russh::keys::agent::client::AgentClient;
@@ -102,7 +103,10 @@ impl Settings {
         // Jump hosts may have jump hosts of their own; ssh limits that too.
         while let Some(hops) = next.take() {
             if jumps.len() > 8 {
-                return Err(NetError::BadDestination(format!("{destination}: příliš mnoho ProxyJump")));
+                return Err(NetError::BadDestination(tf!(
+                    "{destination}: příliš mnoho ProxyJump",
+                    "{destination}: too many ProxyJump hops"
+                )));
             }
             let mut first = None;
             let mut chain = Vec::new();
@@ -285,7 +289,7 @@ pub async fn connect(plan: &Plan, known_hosts: Option<KnownHostsFile>, prompter:
             None => {
                 let tcp = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect((hop.host.as_str(), hop.port)))
                     .await
-                    .map_err(|_| NetError::Timeout("připojení"))??;
+                    .map_err(|_| NetError::Timeout(t!("připojení", "connection")))??;
                 tcp.set_nodelay(true)?;
                 establish(hop, tcp, None, known_hosts.clone(), Arc::clone(&prompter)).await?
             }
@@ -295,7 +299,7 @@ pub async fn connect(plan: &Plan, known_hosts: Option<KnownHostsFile>, prompter:
                     via.handle.channel_open_direct_tcpip(hop.host.clone(), u32::from(hop.port), "127.0.0.1", 0),
                 )
                 .await
-                .map_err(|_| NetError::Timeout("připojení přes ProxyJump"))??;
+                .map_err(|_| NetError::Timeout(t!("připojení přes ProxyJump", "connection via ProxyJump")))??;
                 let stream = channel.into_stream();
                 establish(hop, stream, Some(Box::new(via)), known_hosts.clone(), Arc::clone(&prompter)).await?
             }
@@ -341,7 +345,7 @@ where
     };
     tokio::time::timeout(AUTH_TIMEOUT, authenticate(&mut handle, target, prompter.as_ref()))
         .await
-        .map_err(|_| NetError::Timeout("přihlášení"))??;
+        .map_err(|_| NetError::Timeout(t!("přihlášení", "login")))??;
     Ok(Session { handle, _via: via })
 }
 
@@ -369,7 +373,10 @@ async fn authenticate(handle: &mut client::Handle<Handler>, target: &Target, pro
             Err(NetError::PassphraseRequired) => {
                 let name = path.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
                 let asked = tokio::task::block_in_place(|| {
-                    prompter.secret("Heslo ke klíči", &format!("Heslo ke klíči {name}:"))
+                    prompter.secret(
+                        t!("Heslo ke klíči", "Key passphrase"),
+                        &tf!("Heslo ke klíči {name}:", "Passphrase for key {name}:"),
+                    )
                 });
                 let Some(passphrase) = asked else { continue };
                 match decode_private_key(&pem, Some(&passphrase)) {
@@ -380,8 +387,8 @@ async fn authenticate(handle: &mut client::Handle<Handler>, target: &Target, pro
             Err(_) => continue,
         };
         let hash = if key.algorithm().is_rsa() { handle.best_supported_rsa_hash().await?.flatten() } else { None };
-        if !tried.contains(&"klíč") {
-            tried.push("klíč");
+        if !tried.contains(&t!("klíč", "key")) {
+            tried.push(t!("klíč", "key"));
         }
         let result = handle.authenticate_publickey(user, PrivateKeyWithHashAlg::new(Arc::new(key), hash)).await?;
         if result.success() {
@@ -396,16 +403,17 @@ async fn authenticate(handle: &mut client::Handle<Handler>, target: &Target, pro
             break;
         }
         let prompt = if attempt == 0 {
-            format!("Heslo pro {user}@{}:", target.host)
+            tf!("Heslo pro {user}@{}:", "Password for {user}@{}:", target.host)
         } else {
-            format!("Špatné heslo. Heslo pro {user}@{}:", target.host)
+            tf!("Špatné heslo. Heslo pro {user}@{}:", "Wrong password. Password for {user}@{}:", target.host)
         };
-        let Some(password) = tokio::task::block_in_place(|| prompter.secret("Přihlášení", &prompt)) else {
+        let Some(password) = tokio::task::block_in_place(|| prompter.secret(t!("Přihlášení", "Login"), &prompt))
+        else {
             return Err(NetError::Cancelled);
         };
         if password_ok {
-            if !tried.contains(&"heslo") {
-                tried.push("heslo");
+            if !tried.contains(&t!("heslo", "password")) {
+                tried.push(t!("heslo", "password"));
             }
             let result = handle.authenticate_password(user, password.as_str()).await?;
             if result.success() {

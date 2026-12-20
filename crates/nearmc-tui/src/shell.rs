@@ -11,6 +11,7 @@ use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use nearmc_core::{t, tf};
 use nearmc_shell::{Event, Session, ShellKind, Waker};
 use ratatui::crossterm::terminal::{self, LeaveAlternateScreen};
 use ratatui::crossterm::{cursor, execute};
@@ -98,18 +99,28 @@ impl Shell {
     /// why it cannot.
     pub fn prepare(&mut self, cwd: &Path) -> Result<(), String> {
         self.ensure(cwd);
-        let Some(session) = self.session.as_mut() else { return Err("Shell se nepodařilo spustit.".into()) };
+        let Some(session) = self.session.as_mut() else {
+            return Err(t!("Shell se nepodařilo spustit.", "The shell did not start.").into());
+        };
         let pending = &mut self.pending;
         let mut keep = |bytes: &[u8]| pending.extend_from_slice(bytes);
         // A shell still reading its start-up files gets a moment.
         if !session.wait_idle(Duration::from_secs(5), &mut keep) {
-            return Err("Shell zatím nečeká na příkaz.\nCtrl+O ukáže proč.".into());
+            return Err(t!(
+                "Shell zatím nečeká na příkaz.\nCtrl+O ukáže proč.",
+                "The shell is not ready for a command yet.\nCtrl+O shows why."
+            )
+            .into());
         }
         if !same_dir(session.cwd(), cwd) {
             session.cd(cwd).map_err(|e| e.to_string())?;
             session.wait_idle(Duration::from_secs(5), &mut keep);
             if !same_dir(session.cwd(), cwd) {
-                return Err(format!("Shell nemůže do adresáře\n{}\nCtrl+O ukáže proč.", cwd.display()));
+                return Err(tf!(
+                    "Shell nemůže do adresáře\n{}\nCtrl+O ukáže proč.",
+                    "The shell cannot enter\n{}\nCtrl+O shows why.",
+                    cwd.display()
+                ));
             }
         }
         Ok(())

@@ -31,7 +31,10 @@ impl Source {
     pub fn open(path: &Path) -> io::Result<Self> {
         let meta = std::fs::metadata(path)?;
         if !meta.is_file() {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "není to obyčejný soubor"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                nearmc_core::t!("není to obyčejný soubor", "not a regular file"),
+            ));
         }
         let mut file = File::open(path)?;
         if meta.len() == 0 {

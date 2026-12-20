@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use nearmc_core::format;
+use nearmc_core::{format, tf};
 use nearmc_ui::draw;
 use nearmc_ui::theme::Theme;
 use ratatui_core::buffer::Buffer;
@@ -30,16 +30,16 @@ fn status(buf: &mut Buffer, area: Rect, viewer: &Viewer, theme: &Theme) {
     if let Some(progress) = viewer.search_progress() {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a percentage")]
         let percent = (progress * 100.0).floor() as u32;
-        let _ = write!(right, "Hledám… {percent} %  (Esc přeruší)  ");
+        right.push_str(&tf!("Hledám… {percent} %  (Esc přeruší)  ", "Searching… {percent} %  (Esc stops)  "));
     } else if let Some(err) = viewer.read_error() {
-        let _ = write!(right, "Chyba čtení: {err}  ");
+        right.push_str(&tf!("Chyba čtení: {err}  ", "Read error: {err}  "));
     }
     right.push_str(viewer.encoding().name());
     right.push_str("  ");
     if viewer.mode() == Mode::Hex {
         let _ = write!(right, "{:0digits$X}  ", viewer.top(), digits = viewer.offset_digits());
     } else if !viewer.wraps() {
-        let _ = write!(right, "Sl {}  ", viewer.left() + 1);
+        right.push_str(&tf!("Sl {}  ", "Col {}  ", viewer.left() + 1));
     }
     right.push_str(&format::size_grouped(viewer.len()));
     right.push_str(" B");

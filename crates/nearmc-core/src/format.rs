@@ -1,4 +1,4 @@
-//! Formatting of sizes, permissions, dates and Czech plurals.
+//! Formatting of sizes, permissions, dates and plurals.
 
 use std::time::SystemTime;
 
@@ -92,6 +92,18 @@ pub fn plural<'a>(n: usize, one: &'a str, few: &'a str, many: &'a str) -> &'a st
     }
 }
 
+/// Plural in the UI language: Czech forms for 1, 2–4 and the rest,
+/// English forms for 1 and the rest:
+/// `plural_t(n, ["soubor", "soubory", "souborů"], ["file", "files"])`.
+#[must_use]
+pub fn plural_t<'a>(n: usize, czech: [&'a str; 3], english: [&'a str; 2]) -> &'a str {
+    if crate::i18n::is_english() {
+        if n == 1 { english[0] } else { english[1] }
+    } else {
+        plural(n, czech[0], czech[1], czech[2])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,5 +134,6 @@ mod tests {
         assert_eq!(plural(3, "soubor", "soubory", "souborů"), "soubory");
         assert_eq!(plural(0, "soubor", "soubory", "souborů"), "souborů");
         assert_eq!(plural(12, "soubor", "soubory", "souborů"), "souborů");
+        assert_eq!(plural_t(3, ["soubor", "soubory", "souborů"], ["file", "files"]), "soubory");
     }
 }

@@ -12,7 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use nearmc_core::format::{self, plural};
-use nearmc_core::{Entry, MaskSet, Panel, SortKey, ViewSpec};
+use nearmc_core::{Entry, LanguageSetting, MaskSet, Panel, SortKey, ViewSpec, t, tf};
 use nearmc_ui::dialog::{self, ConfirmDialog, InputDialog, Menu, MenuItem, ProgressView, TextView};
 use nearmc_ui::panel::{self as panel_ui, Geometry};
 use nearmc_ui::{Buffer, Check, Form, IconSet, LineStyle, PaletteKind, Rect, TextField, Theme, draw};
@@ -24,6 +24,7 @@ use nearmc_viewer::Viewer;
 use crate::config::{Association, Config, PanelConfig};
 use crate::help;
 use crate::keys::{Key, KeyCode, Mouse, MouseKind};
+use crate::state::State;
 
 mod archive;
 mod compare;
@@ -75,6 +76,7 @@ pub struct Options {
     pub left: PathBuf,
     pub right: PathBuf,
     /// Where settings are read from and saved to (`None`: not persisted).
+    /// The state (histories, panel directories) goes to `state.toml` beside.
     pub config_path: Option<PathBuf>,
     pub waker: Option<Waker>,
 }
@@ -86,6 +88,8 @@ const REFRESH_MAX_DELAY: Duration = Duration::from_millis(1000);
 
 const KEY_LABELS: [&str; 10] =
     ["Pomoc", "Menu", "Zobraz", "Uprav", "Kopír.", "Přesun", "NovSl", "Smazat", "Nastav", "Konec"];
+const KEY_LABELS_EN: [&str; 10] =
+    ["Help", "Menu", "View", "Edit", "Copy", "RenMov", "MkFold", "Delete", "Option", "Quit"];
 
 /// A progress window appears only for operations that take longer.
 const PROGRESS_DELAY: Duration = Duration::from_millis(300);
@@ -298,23 +302,23 @@ impl Job {
     fn view(&self, focus: usize) -> ProgressView {
         let p = &self.progress;
         let verb = match self.kind {
-            JobKind::Copy => "Kopíruji",
-            JobKind::Move => "Přesouvám",
-            JobKind::Delete(DeleteMode::Trash) => "Přesouvám do koše",
-            JobKind::Delete(DeleteMode::Permanent) => "Mažu",
-            JobKind::Delete(DeleteMode::Wipe) => "Přepisuji a mažu",
-            JobKind::Link => "Vytvářím odkaz",
-            JobKind::Chmod => "Měním práva",
-            JobKind::Sizes => "Počítám velikost",
-            JobKind::Compare => "Porovnávám obsah",
-            JobKind::Extract | JobKind::Peek => "Rozbaluji",
-            JobKind::Pack => "Balím",
-            JobKind::Fetch => "Stahuji",
-            JobKind::Mkdir => "Vytvářím adresář",
+            JobKind::Copy => t!("Kopíruji", "Copying"),
+            JobKind::Move => t!("Přesouvám", "Moving"),
+            JobKind::Delete(DeleteMode::Trash) => t!("Přesouvám do koše", "Moving to trash"),
+            JobKind::Delete(DeleteMode::Permanent) => t!("Mažu", "Deleting"),
+            JobKind::Delete(DeleteMode::Wipe) => t!("Přepisuji a mažu", "Wiping"),
+            JobKind::Link => t!("Vytvářím odkaz", "Creating link"),
+            JobKind::Chmod => t!("Měním práva", "Changing permissions"),
+            JobKind::Sizes => t!("Počítám velikost", "Calculating size"),
+            JobKind::Compare => t!("Porovnávám obsah", "Comparing contents"),
+            JobKind::Extract | JobKind::Peek => t!("Rozbaluji", "Extracting"),
+            JobKind::Pack => t!("Balím", "Packing"),
+            JobKind::Fetch => t!("Stahuji", "Downloading"),
+            JobKind::Mkdir => t!("Vytvářím adresář", "Making folder"),
         };
         let mut lines = vec![verb.to_string(), p.current.to_string_lossy().into_owned()];
         if let Some(target) = &p.target {
-            lines.push("do".to_string());
+            lines.push(t!("do", "to").to_string());
             lines.push(target.to_string_lossy().into_owned());
         }
         let with_file = matches!(
@@ -332,11 +336,19 @@ impl Job {
         let file = with_file.then(|| if p.file_total > 0 { p.file_done as f64 / p.file_total as f64 } else { 0.0 });
         let summary = if self.kind == JobKind::Sizes {
             let files = usize::try_from(p.done_items).unwrap_or(usize::MAX);
-            format!("{files} {} · {}", plural(files, "soubor", "soubory", "souborů"), format::size_short(p.done_bytes))
+            format!(
+                "{files} {} · {}",
+                plural(files, t!("soubor", "file"), t!("soubory", "files"), t!("souborů", "files")),
+                format::size_short(p.done_bytes)
+            )
         } else {
             let items = usize::try_from(p.total_items).unwrap_or(usize::MAX);
-            let mut text =
-                format!("{} / {} {}", p.done_items, p.total_items, plural(items, "položka", "položky", "položek"));
+            let mut text = format!(
+                "{} / {} {}",
+                p.done_items,
+                p.total_items,
+                plural(items, t!("položka", "item"), t!("položky", "items"), t!("položek", "items"))
+            );
             if p.total_bytes > 0 {
                 let _ = write!(text, " · {} / {}", format::size_short(p.done_bytes), format::size_short(p.total_bytes));
             }
@@ -351,10 +363,10 @@ impl Job {
             if speed > 0.0 {
                 #[allow(clippy::cast_precision_loss, reason = "an estimate")]
                 let left = p.total_bytes.saturating_sub(p.done_bytes) as f64 / speed;
-                status.push(format!("zbývá {}", clock(Duration::from_secs_f64(left.min(1e7)))));
+                status.push(tf!("zbývá {}", "{} left", clock(Duration::from_secs_f64(left.min(1e7)))));
             }
         }
-        status.push(format!("uplynulo {}", clock(self.running())));
+        status.push(tf!("uplynulo {}", "{} elapsed", clock(self.running())));
         ProgressView {
             title: self.title.clone(),
             lines,
@@ -432,6 +444,7 @@ enum OptionItem {
     Hidden,
     Filter,
     Icons,
+    Language,
     Help,
     Quit,
 }
@@ -450,6 +463,7 @@ enum MenuPurpose {
     Options(Vec<OptionItem>),
     Styles,
     Palettes,
+    Languages,
     Icons,
     Views,
     Sorts,
@@ -603,6 +617,7 @@ impl App {
     #[must_use]
     pub fn new(options: Options) -> Self {
         let config = options.config_path.as_deref().map_or_else(Config::default, Config::load);
+        let state = options.config_path.as_deref().map_or_default(|p| State::load(&State::path_beside(p)));
         let (tx, rx) = mpsc::channel();
         let views = config.views.clone();
         let associations = config.associations.iter().map(|a| (MaskSet::new(&a.masks), a.clone())).collect();
@@ -614,6 +629,8 @@ impl App {
             panel.show_hidden = cfg.show_hidden;
             panel.set_filter(&cfg.filter);
         }
+        panels[0].history.clone_from(&state.left_dirs);
+        panels[1].history.clone_from(&state.right_dirs);
         let mut theme = Theme::new(config.style, config.palette).with_highlights(&config.highlight);
         theme.icons = config.icons;
         let watcher = {
@@ -629,10 +646,10 @@ impl App {
         };
         let mut app = Self {
             panels,
-            active: 0,
+            active: state.active.min(1),
             theme,
             cmdline: TextField::default(),
-            history: Vec::new(),
+            history: state.commands,
             history_pos: None,
             layers: Vec::new(),
             quick: None,
@@ -643,7 +660,7 @@ impl App {
             jobs: Vec::new(),
             next_job: 0,
             transfer_defaults: TransferDefaults { existing: 0, preserve: true, follow: false },
-            target_history: Vec::new(),
+            target_history: state.targets,
             link_kind: 0,
             waker: options.waker,
             home: std::env::var_os("HOME").map(PathBuf::from),
@@ -659,28 +676,30 @@ impl App {
             watcher,
             changed: [None, None],
             sides: [Side::Files, Side::Files],
-            search_history: Vec::new(),
-            mask_history: Vec::new(),
-            root_history: Vec::new(),
+            search_history: state.searches,
+            mask_history: state.masks,
+            root_history: state.roots,
             find_defaults: find::FindDefaults::default(),
             compare_defaults: compare::CompareDefaults::default(),
             compare_pairs: Vec::new(),
             peek: None,
             peek_dirs: Vec::new(),
             pack_suffix: ".zip",
-            archive_history: Vec::new(),
+            archive_history: state.archives,
         };
         app.load(0, options.left, None);
         app.load(1, options.right, None);
         app
     }
 
-    /// Saves the settings (style, colors, panel modes).
+    /// Saves the settings (style, colors, panel modes) and the state
+    /// (panel directories, histories).
     ///
     /// # Errors
     /// When the configuration file cannot be written.
     pub fn save_config(&self) -> std::io::Result<()> {
         let Some(path) = &self.config_path else { return Ok(()) };
+        self.state().save(&State::path_beside(path))?;
         let panel_config = |p: &Panel| PanelConfig {
             view: p.view,
             sort: p.sort,
@@ -696,6 +715,25 @@ impl App {
             ..self.config.clone()
         };
         config.save(path)
+    }
+
+    /// What is remembered until the next run.
+    fn state(&self) -> State {
+        // A search result panel is not a place to come back to.
+        let dir = |p: &Panel| p.temporary.is_none().then(|| p.path.clone());
+        State {
+            left: dir(&self.panels[0]),
+            right: dir(&self.panels[1]),
+            active: self.active,
+            commands: self.history.clone(),
+            left_dirs: self.panels[0].history.clone(),
+            right_dirs: self.panels[1].history.clone(),
+            targets: self.target_history.clone(),
+            searches: self.search_history.clone(),
+            masks: self.mask_history.clone(),
+            roots: self.root_history.clone(),
+            archives: self.archive_history.clone(),
+        }
     }
 
     #[must_use]
@@ -869,7 +907,10 @@ impl App {
                     Err(err) => {
                         panel.loading = false;
                         let first_load = panel.entries().is_empty();
-                        self.message("Chyba", vec![format!("Nelze otevřít {}", path.display()), err.to_string()]);
+                        self.message(
+                            t!("Chyba", "Error"),
+                            vec![tf!("Nelze otevřít {}", "Cannot open {}", path.display()), err.to_string()],
+                        );
                         if first_load && path != Path::new("/") {
                             let fallback = self.home.clone().unwrap_or_else(|| PathBuf::from("/"));
                             self.load(side, fallback, None);
@@ -942,14 +983,14 @@ impl App {
         if !report.errors.is_empty() {
             let mut lines = Vec::new();
             if report.cancelled {
-                lines.push("Operace byla přerušena.".to_string());
+                lines.push(t!("Operace byla přerušena.", "The operation was cancelled.").to_string());
             }
             for (path, reason) in report.errors.iter().take(8) {
                 let name = path.file_name().map_or_else(|| path.to_string_lossy(), |n| n.to_string_lossy());
                 lines.push(format!("{name}: {reason}"));
             }
             if report.errors.len() > 8 {
-                lines.push(format!("… a {} dalších", report.errors.len() - 8));
+                lines.push(tf!("… a {} dalších", "… and {} more", report.errors.len() - 8));
             }
             self.message_with(&job.title, lines, true);
         }
@@ -1004,7 +1045,11 @@ impl App {
     /// F12: the progress window of a running job (a list when there are more).
     fn jobs_menu(&mut self) {
         match self.jobs.as_slice() {
-            [] => self.message_with("Operace", vec!["Na pozadí nic neběží.".to_string()], false),
+            [] => self.message_with(
+                t!("Operace", "Operations"),
+                vec![t!("Na pozadí nic neběží.", "Nothing is running in the background.").to_string()],
+                false,
+            ),
             [job] => {
                 let id = job.id;
                 self.layers.push(Layer::Progress { id, focus: 0 });
@@ -1019,7 +1064,7 @@ impl App {
                     })
                     .collect();
                 let ids = jobs.iter().map(|j| j.id).collect();
-                self.layers.push(Layer::Menu(Menu::new("Operace", items), MenuPurpose::Jobs(ids)));
+                self.layers.push(Layer::Menu(Menu::new(t!("Operace", "Operations"), items), MenuPurpose::Jobs(ids)));
             }
         }
     }
@@ -1038,8 +1083,12 @@ impl App {
         let resume = !job.control.is_paused();
         job.set_paused(true);
         let title = job.title.clone();
-        let dialog =
-            ConfirmDialog::new(&title, vec!["Přerušit operaci?".to_string()], &["Přerušit", "Pokračovat"], true);
+        let dialog = ConfirmDialog::new(
+            &title,
+            vec![t!("Přerušit operaci?", "Stop the operation?").to_string()],
+            &[t!("Přerušit", "Stop"), t!("Pokračovat", "Continue")],
+            true,
+        );
         self.layers.push(Layer::Confirm(dialog, ConfirmPurpose::CancelJob { id, resume }));
     }
 
@@ -1741,7 +1790,7 @@ impl App {
             if target.is_dir() || archive::split(&target).is_some() || remote::is_remote(&target) {
                 self.load(self.active, target, None);
             } else {
-                self.message("cd", vec![format!("Adresář {} neexistuje", target.display())]);
+                self.message("cd", vec![tf!("Adresář {} neexistuje", "Folder {} does not exist", target.display())]);
             }
             return None;
         }
@@ -1844,7 +1893,13 @@ impl App {
 
     fn edit_current(&mut self) -> Option<Request> {
         if self.refuse_in_archive(self.active)
-            || self.refuse_on_server(self.active, "Upravovat soubory přímo na serveru zatím neumím.")
+            || self.refuse_on_server(
+                self.active,
+                t!(
+                    "Upravovat soubory přímo na serveru zatím neumím.",
+                    "Editing files directly on a server is not supported yet."
+                ),
+            )
         {
             return None;
         }
@@ -1880,8 +1935,8 @@ impl App {
     }
 
     fn show_help(&mut self) {
-        let lines = help::LINES.iter().map(|l| (*l).to_string()).collect();
-        self.layers.push(Layer::Text(TextView::new("Nápověda nearmc", lines)));
+        let lines = help::lines().iter().map(|l| (*l).to_string()).collect();
+        self.layers.push(Layer::Text(TextView::new(t!("Nápověda nearmc", "nearmc help"), lines)));
     }
 
     /// Paths of what an operation acts on, and a short description of them.
@@ -1890,8 +1945,12 @@ impl App {
         let targets = panel.targets();
         let paths: Vec<PathBuf> = targets.iter().map(|e| panel.path.join(&e.name)).collect();
         let what = match targets.as_slice() {
-            [one] => format!("„{}“", one.display),
-            many => format!("{} {}", many.len(), plural(many.len(), "položku", "položky", "položek")),
+            [one] => tf!("„{}“", "“{}”", one.display),
+            many => format!(
+                "{} {}",
+                many.len(),
+                plural(many.len(), t!("položku", "item"), t!("položky", "items"), t!("položek", "items"))
+            ),
         };
         (paths, what)
     }
@@ -1907,7 +1966,7 @@ impl App {
         let panel = &self.panels[side];
         let (sources, what, target) = if current {
             let Some(entry) = panel.current().filter(|e| !e.is_parent()) else { return };
-            (vec![panel.path.join(&entry.name)], format!("„{}“", entry.display), entry.display.clone())
+            (vec![panel.path.join(&entry.name)], tf!("„{}“", "“{}”", entry.display), entry.display.clone())
         } else {
             let (sources, what) = self.targets();
             let mut target = self.other_path(side).to_string_lossy().into_owned();
@@ -1923,39 +1982,56 @@ impl App {
         let add = !current && self.in_archive(1 - side);
         let server = self.on_server(side) || (!current && self.on_server(1 - side));
         let (title, verb, button) = match (mode, current) {
-            (ops::Mode::Copy, _) if extract => ("Rozbalit", "Rozbalit", "&Rozbalit"),
-            (ops::Mode::Copy, _) if add => ("Přidat do archivu", "Přidat", "&Přidat"),
-            (ops::Mode::Copy, _) => ("Kopírovat", "Kopírovat", "&Kopírovat"),
-            (ops::Mode::Move, false) => ("Přesunout", "Přesunout", "Přes&unout"),
-            (ops::Mode::Move, true) => ("Přejmenovat", "Přejmenovat nebo přesunout", "Přej&menovat"),
+            (ops::Mode::Copy, _) if extract => {
+                t!(("Rozbalit", "Rozbalit", "&Rozbalit"), ("Extract", "Extract", "&Extract"))
+            }
+            (ops::Mode::Copy, _) if add => {
+                t!(("Přidat do archivu", "Přidat", "&Přidat"), ("Add to archive", "Add", "A&dd"))
+            }
+            (ops::Mode::Copy, _) => t!(("Kopírovat", "Kopírovat", "&Kopírovat"), ("Copy", "Copy", "&Copy")),
+            (ops::Mode::Move, false) => t!(("Přesunout", "Přesunout", "Přes&unout"), ("Move", "Move", "&Move")),
+            (ops::Mode::Move, true) => t!(
+                ("Přejmenovat", "Přejmenovat nebo přesunout", "Přej&menovat"),
+                ("Rename", "Rename or move", "&Rename")
+            ),
         };
         let defaults = self.transfer_defaults;
-        let existing = ["&Ptát se", "Př&epsat", "Přeskoči&t", "Přepsat &starší", "Přejme&novat", "Př&ipojit"];
+        let existing = t!(
+            ["&Ptát se", "Př&epsat", "Přeskoči&t", "Přepsat &starší", "Přejme&novat", "Př&ipojit"],
+            ["&Ask", "Over&write", "&Skip", "Overwrite &older", "Re&name", "A&ppend"]
+        );
         // Unpacking cannot append to what is there.
         let existing = if extract || add { &existing[..5] } else { &existing[..] };
         let mut form = Form::new(title)
-            .text(format!("{verb} {what} do:"))
+            .text(tf!("{verb} {what} do:", "{verb} {what} to:"))
             .input("target", &target, self.target_history.clone())
             .separator()
-            .text("Když cíl existuje:")
+            .text(t!("Když cíl existuje:", "If the target exists:"))
             .radios(0, existing, defaults.existing.min(existing.len() - 1));
         if mode == ops::Mode::Copy && !extract && !add && !server {
             form = form
                 .separator()
                 .check(
                     "preserve",
-                    "Zachovat &atributy (práva, vlastník, časy, xattr)",
+                    t!(
+                        "Zachovat &atributy (práva, vlastník, časy, xattr)",
+                        "Keep a&ttributes (mode, owner, times, xattr)"
+                    ),
                     Check::from_bool(defaults.preserve),
                 )
-                .check("follow", "Kopírovat &obsah symbolických odkazů", Check::from_bool(defaults.follow));
+                .check(
+                    "follow",
+                    t!("Kopírovat &obsah symbolických odkazů", "Follow s&ymbolic links"),
+                    Check::from_bool(defaults.follow),
+                );
         }
-        let form = form.separator().buttons(&[button, "&Zrušit"], 0);
+        let form = form.separator().buttons(&[button, t!("&Zrušit", "Cance&l")], 0);
         let title = match (mode, current) {
-            (ops::Mode::Copy, _) if extract => "Rozbalení",
-            (ops::Mode::Copy, _) if add => "Přidání do archivu",
-            (ops::Mode::Copy, _) => "Kopírování",
-            (ops::Mode::Move, false) => "Přesun",
-            (ops::Mode::Move, true) => "Přejmenování",
+            (ops::Mode::Copy, _) if extract => t!("Rozbalení", "Extract"),
+            (ops::Mode::Copy, _) if add => t!("Přidání do archivu", "Add to archive"),
+            (ops::Mode::Copy, _) => t!("Kopírování", "Copy"),
+            (ops::Mode::Move, false) => t!("Přesun", "Move"),
+            (ops::Mode::Move, true) => t!("Přejmenování", "Rename"),
         };
         self.layers.push(Layer::Form(form, FormPurpose::Transfer { sources, mode, side, title }));
     }
@@ -1963,7 +2039,10 @@ impl App {
     /// Alt+F6: links to the selected items.
     fn link_form(&mut self) {
         if self.refuse_in_archive(self.active)
-            || self.refuse_on_server(self.active, "Odkazy na serveru zatím vytvářet neumím.")
+            || self.refuse_on_server(
+                self.active,
+                t!("Odkazy na serveru zatím vytvářet neumím.", "Creating links on a server is not supported yet."),
+            )
         {
             return;
         }
@@ -1977,20 +2056,27 @@ impl App {
         if let ([_], Some(name)) = (sources.as_slice(), first.file_name()) {
             target.push_str(&name.to_string_lossy());
         }
-        let form = Form::new("Vytvořit odkaz")
-            .text(format!("Odkaz na {what}:"))
+        let form = Form::new(t!("Vytvořit odkaz", "Make link"))
+            .text(tf!("Odkaz na {what}:", "Link to {what}:"))
             .input("target", &target, self.target_history.clone())
             .separator()
-            .radios(1, &["&Symbolický", "Symbolický &relativní", "&Pevný"], self.link_kind)
+            .radios(
+                1,
+                t!(&["&Symbolický", "Symbolický &relativní", "&Pevný"], &["&Symbolic", "Symbolic &relative", "&Hard"]),
+                self.link_kind,
+            )
             .separator()
-            .buttons(&["&Vytvořit", "&Zrušit"], 0);
+            .buttons(&[t!("&Vytvořit", "&Link"), t!("&Zrušit", "&Cancel")], 0);
         self.layers.push(Layer::Form(form, FormPurpose::Link { sources, side }));
     }
 
     /// Ctrl+A: permission bits of the selected items.
     fn attributes_form(&mut self) {
         if self.refuse_in_archive(self.active)
-            || self.refuse_on_server(self.active, "Práva na serveru zatím měnit neumím.")
+            || self.refuse_on_server(
+                self.active,
+                t!("Práva na serveru zatím měnit neumím.", "Changing permissions on a server is not supported yet."),
+            )
         {
             return;
         }
@@ -2012,26 +2098,42 @@ impl App {
         };
         let initial: Vec<(u32, Check)> = MODE_BITS.iter().map(|&(bit, _)| (bit, state(bit))).collect();
         let what = match entries.as_slice() {
-            [one] => format!("„{}“", one.display),
-            many => format!("{} {}", many.len(), plural(many.len(), "položka", "položky", "položek")),
+            [one] => tf!("„{}“", "“{}”", one.display),
+            many => format!(
+                "{} {}",
+                many.len(),
+                plural(many.len(), t!("položka", "item"), t!("položky", "items"), t!("položek", "items"))
+            ),
         };
-        let mut form = Form::new("Atributy").text(what);
+        let mut form = Form::new(t!("Atributy", "Attributes")).text(what);
         let check = |key: &str| initial[MODE_BITS.iter().position(|&(_, k)| k == key).unwrap_or(0)].1;
         if !cfg!(unix) {
             let form = form
                 .separator()
-                .check("write", "Povolit &zápis (jinak jen pro čtení)", check("write"))
+                .check(
+                    "write",
+                    t!("Povolit &zápis (jinak jen pro čtení)", "Allow &writing (otherwise read-only)"),
+                    check("write"),
+                )
                 .separator()
-                .buttons(&["&Nastavit", "&Zrušit"], 0);
+                .buttons(&[t!("&Nastavit", "&Apply"), t!("&Zrušit", "&Cancel")], 0);
             self.layers.push(Layer::Form(form, FormPurpose::Attributes { paths, side, initial }));
             return;
         }
         if let [one] = entries.as_slice() {
             let owner = one.owner.as_deref().map_or_else(|| one.uid.to_string(), str::to_string);
             let group = one.group.as_deref().map_or_else(|| one.gid.to_string(), str::to_string);
-            form = form.text(format!("Vlastník {owner} · skupina {group} · {:04o}", one.mode & 0o7777));
+            form = form.text(tf!(
+                "Vlastník {owner} · skupina {group} · {:04o}",
+                "Owner {owner} · group {group} · {:04o}",
+                one.mode & 0o7777
+            ));
         } else {
-            form = form.text(format!("První: {:04o} (rozdílné hodnoty jsou [?])", first.mode & 0o7777));
+            form = form.text(tf!(
+                "První: {:04o} (rozdílné hodnoty jsou [?])",
+                "First: {:04o} (differing values are [?])",
+                first.mode & 0o7777
+            ));
         }
         let row = |form: Form, name: &str, keys: [&'static str; 3]| {
             form.row(|r| {
@@ -2041,11 +2143,15 @@ impl App {
                     .check_w(keys[2], "", check(keys[2]), 8)
             })
         };
-        form =
-            form.separator().row(|r| r.label_w("", 10).label_w("Čtení", 7).label_w("Zápis", 7).label_w("Spuštění", 8));
-        form = row(form, "Vlastník", ["ur", "uw", "ux"]);
-        form = row(form, "Skupina", ["gr", "gw", "gx"]);
-        form = row(form, "Ostatní", ["or", "ow", "ox"]);
+        form = form.separator().row(|r| {
+            r.label_w("", 10)
+                .label_w(t!("Čtení", "Read"), 7)
+                .label_w(t!("Zápis", "Write"), 7)
+                .label_w(t!("Spuštění", "Execute"), 8)
+        });
+        form = row(form, t!("Vlastník", "Owner"), ["ur", "uw", "ux"]);
+        form = row(form, t!("Skupina", "Group"), ["gr", "gw", "gx"]);
+        form = row(form, t!("Ostatní", "Others"), ["or", "ow", "ox"]);
         form = form.row(|r| {
             r.check("suid", "Set &UID", check("suid")).check("sgid", "Set &GID", check("sgid")).check(
                 "sticky",
@@ -2054,20 +2160,34 @@ impl App {
             )
         });
         if dirs {
-            form = form.separator().check("recursive", "Včetně &obsahu adresářů", Check::Off);
+            form = form.separator().check(
+                "recursive",
+                t!("Včetně &obsahu adresářů", "Including folder c&ontents"),
+                Check::Off,
+            );
         }
-        let form = form.separator().buttons(&["&Nastavit", "&Zrušit"], 0);
+        let form = form.separator().buttons(&[t!("&Nastavit", "&Apply"), t!("&Zrušit", "&Cancel")], 0);
         self.layers.push(Layer::Form(form, FormPurpose::Attributes { paths, side, initial }));
     }
 
     /// Shift+F4: a new file, straight to the editor.
     fn new_file_dialog(&mut self) {
         if self.refuse_in_archive(self.active)
-            || self.refuse_on_server(self.active, "Nový soubor na serveru zatím vytvořit neumím.")
+            || self.refuse_on_server(
+                self.active,
+                t!(
+                    "Nový soubor na serveru zatím vytvořit neumím.",
+                    "Creating a new file on a server is not supported yet."
+                ),
+            )
         {
             return;
         }
-        let dialog = InputDialog::new("Nový soubor", "Název souboru k úpravě:", "");
+        let dialog = InputDialog::new(
+            t!("Nový soubor", "New file"),
+            t!("Název souboru k úpravě:", "Name of the file to edit:"),
+            "",
+        );
         self.layers.push(Layer::Input(dialog, InputPurpose::NewFile));
     }
 
@@ -2082,7 +2202,9 @@ impl App {
             .map(|e| panel.path.join(&e.name))
             .collect();
         let paths = if selected.is_empty() { panel.current_path().into_iter().collect() } else { selected };
-        self.start_job(JobKind::Sizes, "Velikost", side, None, move |control, ui| ops::sizes(&paths, control, ui));
+        self.start_job(JobKind::Sizes, t!("Velikost", "Size"), side, None, move |control, ui| {
+            ops::sizes(&paths, control, ui)
+        });
     }
 
     /// The question for an existing target.
@@ -2092,30 +2214,32 @@ impl App {
             format!("{date} {time}")
         };
         let line = |size: u64, time: Option<SystemTime>| format!("{:>16}  {}", format::size_grouped(size), when(time));
-        let mut buttons = vec!["&Přepsat", "Př&eskočit", "Přejme&novat"];
+        let mut buttons = t!(vec!["&Přepsat", "Př&eskočit", "Přejme&novat"], vec!["&Overwrite", "&Skip", "&Rename"]);
         if conflict.can_append {
-            buttons.push("Př&ipojit");
+            buttons.push(t!("Př&ipojit", "&Append"));
         }
-        buttons.extend(["Přepsat &starší", "&Zrušit"]);
-        let form = Form::new("Cíl už existuje")
+        buttons.extend([t!("Přepsat &starší", "Overwrite ol&der"), t!("&Zrušit", "&Cancel")]);
+        let form = Form::new(t!("Cíl už existuje", "Target exists"))
             .text(draw::fit_left(&conflict.target.to_string_lossy(), 64, '…'))
             .separator()
-            .row(|r| r.label_w("Nový", 10).label(&line(conflict.source_size, conflict.source_modified)))
-            .row(|r| r.label_w("Stávající", 10).label(&line(conflict.target_size, conflict.target_modified)))
+            .row(|r| r.label_w(t!("Nový", "New"), 10).label(&line(conflict.source_size, conflict.source_modified)))
+            .row(|r| {
+                r.label_w(t!("Stávající", "Existing"), 10).label(&line(conflict.target_size, conflict.target_modified))
+            })
             .separator()
-            .check("all", "&Všem dalším", Check::Off)
+            .check("all", t!("&Všem dalším", "Apply to a&ll"), Check::Off)
             .buttons(&buttons, 0);
         self.layers.push(Layer::Form(form, FormPurpose::Conflict { id, conflict, reply }));
     }
 
     /// The question after an error.
     fn failure_form(&mut self, failure: &Failure, reply: Sender<ErrorChoice>) {
-        let mut buttons = vec!["&Opakovat", "&Přeskočit", "Přeskočit &vše"];
+        let mut buttons = t!(vec!["&Opakovat", "&Přeskočit", "Přeskočit &vše"], vec!["&Retry", "&Skip", "Skip &all"]);
         if let Some(alternative) = &failure.alternative {
             buttons.push(alternative);
         }
-        buttons.push("&Zrušit");
-        let form = Form::new("Chyba")
+        buttons.push(t!("&Zrušit", "&Cancel"));
+        let form = Form::new(t!("Chyba", "Error"))
             .danger()
             .text(failure.action.clone())
             .text(draw::fit_left(&failure.path.to_string_lossy(), 64, '…'))
@@ -2190,9 +2314,15 @@ impl App {
         let from_archive = sources.first().and_then(|s| s.parent()).is_some_and(|p| archive::split(p).is_some());
         if let Some((into_archive, inner)) = archive::split(&target) {
             let refusal = if mode == ops::Mode::Move {
-                Some("Do archivu jde jen kopírovat (F5), ne přesouvat.")
+                Some(t!(
+                    "Do archivu jde jen kopírovat (F5), ne přesouvat.",
+                    "Into an archive you can only copy (F5), not move."
+                ))
             } else if from_archive {
-                Some("Z archivu do archivu zatím kopírovat neumím.")
+                Some(t!(
+                    "Z archivu do archivu zatím kopírovat neumím.",
+                    "Copying from one archive to another is not supported yet."
+                ))
             } else {
                 None
             };
@@ -2254,7 +2384,11 @@ impl App {
             Some(None) => {
                 let suggestion = ops::unique_name(&conflict.target);
                 let name = suggestion.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
-                let dialog = InputDialog::new("Přejmenovat", "Nový název kopie:", &name);
+                let dialog = InputDialog::new(
+                    t!("Přejmenovat", "Rename"),
+                    t!("Nový název kopie:", "New name of the copy:"),
+                    &name,
+                );
                 self.layers.push(Layer::Input(dialog, InputPurpose::ConflictRename { id, conflict, reply }));
                 return;
             }
@@ -2278,7 +2412,7 @@ impl App {
         let into = text.ends_with('/');
         let target = self.resolve(&text);
         let focus = self.new_name(side, &target, into);
-        self.start_job(JobKind::Link, "Odkazy", side, focus, move |control, ui| {
+        self.start_job(JobKind::Link, t!("Odkazy", "Links"), side, focus, move |control, ui| {
             ops::link(&sources, &target, into, kind, control, ui)
         });
     }
@@ -2299,7 +2433,7 @@ impl App {
         if set == 0 && clear == 0 {
             return;
         }
-        self.start_job(JobKind::Chmod, "Atributy", side, None, move |control, ui| {
+        self.start_job(JobKind::Chmod, t!("Atributy", "Attributes"), side, None, move |control, ui| {
             ops::chmod(&paths, set, clear, recursive, control, ui)
         });
     }
@@ -2308,15 +2442,22 @@ impl App {
         if self.refuse_in_archive(self.active) {
             return;
         }
-        let dialog = InputDialog::new("Nový adresář", "Název adresáře (může být i a/b/c):", "");
+        let dialog = InputDialog::new(
+            t!("Nový adresář", "Make folder"),
+            t!("Název adresáře (může být i a/b/c):", "Folder name (a/b/c works too):"),
+            "",
+        );
         self.layers.push(Layer::Input(dialog, InputPurpose::Mkdir));
     }
 
     fn select_dialog(&mut self, select: bool) {
         let (title, prompt) = if select {
-            ("Vybrat", "Vybrat soubory podle masky (např. *.rs,*.toml):")
+            t!(
+                ("Vybrat", "Vybrat soubory podle masky (např. *.rs,*.toml):"),
+                ("Select", "Select files by mask (e.g. *.rs,*.toml):")
+            )
         } else {
-            ("Odznačit", "Odznačit soubory podle masky:")
+            t!(("Odznačit", "Odznačit soubory podle masky:"), ("Deselect", "Deselect files by mask:"))
         };
         let dialog = InputDialog::new(title, prompt, "*");
         self.layers.push(Layer::Input(dialog, InputPurpose::Select(select)));
@@ -2324,8 +2465,11 @@ impl App {
 
     fn filter_dialog(&mut self, side: usize) {
         let dialog = InputDialog::new(
-            "Filtr panelu",
-            "Zobrazit jen soubory podle masek (za | vyloučit, prázdné = vše):",
+            t!("Filtr panelu", "Panel filter"),
+            t!(
+                "Zobrazit jen soubory podle masek (za | vyloučit, prázdné = vše):",
+                "Show only files matching masks (after | exclude, empty = all):"
+            ),
             self.panels[side].filter(),
         );
         self.layers.push(Layer::Input(dialog, InputPurpose::Filter(side)));
@@ -2361,7 +2505,10 @@ impl App {
     /// Saves the settings now (after a change the user expects to stay).
     fn persist(&mut self) {
         if let Err(err) = self.save_config() {
-            self.message("Nastavení", vec!["Nastavení nelze uložit".to_string(), err.to_string()]);
+            self.message(
+                t!("Nastavení", "Options"),
+                vec![t!("Nastavení nelze uložit", "Cannot save the settings").to_string(), err.to_string()],
+            );
         }
     }
 
@@ -2378,20 +2525,33 @@ impl App {
             return;
         }
         let (title, lines, button) = match mode {
-            DeleteMode::Trash => ("Do koše", vec![format!("Přesunout {what} do koše?")], "Do koše"),
-            DeleteMode::Permanent => ("Trvale smazat", vec![format!("Trvale smazat {what}? Nelze vrátit.")], "Smazat"),
+            DeleteMode::Trash => (
+                t!("Do koše", "Move to trash"),
+                vec![tf!("Přesunout {what} do koše?", "Move {what} to the trash?")],
+                t!("Do koše", "Trash"),
+            ),
+            DeleteMode::Permanent => (
+                t!("Trvale smazat", "Delete permanently"),
+                vec![tf!("Trvale smazat {what}? Nelze vrátit.", "Delete {what} permanently? Cannot be undone.")],
+                t!("Smazat", "Delete"),
+            ),
             DeleteMode::Wipe => (
-                "Přepsat a smazat",
+                t!("Přepsat a smazat", "Wipe"),
                 vec![
-                    format!("Přepsat {what} nulami a smazat?"),
-                    "Obsah ani názvy nepůjde obnovit.".to_string(),
-                    "Na SSD a discích s copy-on-write (btrfs, ZFS, APFS)".to_string(),
-                    "nemusí přepsání zasáhnout všechny kopie dat.".to_string(),
+                    tf!("Přepsat {what} nulami a smazat?", "Overwrite {what} with zeros and delete?"),
+                    t!("Obsah ani názvy nepůjde obnovit.", "Neither contents nor names can be recovered.").to_string(),
+                    t!(
+                        "Na SSD a discích s copy-on-write (btrfs, ZFS, APFS)",
+                        "On SSDs and copy-on-write disks (btrfs, ZFS, APFS)"
+                    )
+                    .to_string(),
+                    t!("nemusí přepsání zasáhnout všechny kopie dat.", "wiping may not reach every copy of the data.")
+                        .to_string(),
                 ],
-                "Přepsat a smazat",
+                t!("Přepsat a smazat", "Wipe"),
             ),
         };
-        let dialog = ConfirmDialog::new(title, lines, &[button, "Zrušit"], mode != DeleteMode::Trash);
+        let dialog = ConfirmDialog::new(title, lines, &[button, t!("Zrušit", "Cancel")], mode != DeleteMode::Trash);
         let side = self.active;
         self.layers.push(Layer::Confirm(dialog, ConfirmPurpose::Delete { paths, mode, side }));
     }
@@ -2403,10 +2563,15 @@ impl App {
         }
         let n = self.jobs.len();
         let lines = vec![
-            format!("Ještě běží {n} {}.", plural(n, "operace", "operace", "operací")),
-            "Přerušit a skončit?".to_string(),
+            tf!(
+                "Ještě běží {n} {}.",
+                "{n} {} still running.",
+                plural(n, t!("operace", "operation"), t!("operace", "operations"), t!("operací", "operations"))
+            ),
+            t!("Přerušit a skončit?", "Stop them and quit?").to_string(),
         ];
-        let dialog = ConfirmDialog::new("Konec", lines, &["Skončit", "Zrušit"], true);
+        let dialog =
+            ConfirmDialog::new(t!("Konec", "Quit"), lines, &[t!("Skončit", "Quit"), t!("Zrušit", "Cancel")], true);
         self.layers.push(Layer::Confirm(dialog, ConfirmPurpose::Quit));
         None
     }
@@ -2416,6 +2581,7 @@ impl App {
             InputPurpose::Filter(side) => {
                 // An empty filter switches it off.
                 self.panels[side].set_filter(text);
+                self.persist();
                 return None;
             }
             InputPurpose::ViewerGoto => {
@@ -2468,7 +2634,10 @@ impl App {
                         self.reload_focus(a, focus);
                     }
                     Err(err) => {
-                        self.message("Nový adresář", vec![path.display().to_string(), ops::describe(&err)]);
+                        self.message(
+                            t!("Nový adresář", "Make folder"),
+                            vec![path.display().to_string(), ops::describe(&err)],
+                        );
                     }
                 }
             }
@@ -2497,9 +2666,9 @@ impl App {
             ConfirmPurpose::Delete { paths, mode, side } => {
                 if index == 0 {
                     let title = match mode {
-                        DeleteMode::Trash => "Přesun do koše",
-                        DeleteMode::Permanent => "Mazání",
-                        DeleteMode::Wipe => "Přepsání a smazání",
+                        DeleteMode::Trash => t!("Přesun do koše", "Move to trash"),
+                        DeleteMode::Permanent => t!("Mazání", "Delete"),
+                        DeleteMode::Wipe => t!("Přepsání a smazání", "Wipe"),
                     };
                     self.start_job(JobKind::Delete(mode), title, side, None, move |control, ui| {
                         ops::delete(&paths, mode, control, ui)
@@ -2540,10 +2709,10 @@ impl App {
         let mut items = Vec::new();
         let mut paths = Vec::new();
         if let Some(home) = &self.home {
-            items.push(MenuItem::new("~   Domovský adresář", home.to_string_lossy()));
+            items.push(MenuItem::new(t!("~   Domovský adresář", "~   Home folder"), home.to_string_lossy()));
             paths.push(home.clone());
         }
-        items.push(MenuItem::new("/   Kořen", "/"));
+        items.push(MenuItem::new(t!("/   Kořen", "/   Root"), "/"));
         paths.push(PathBuf::from("/"));
         for mount in mounts::list() {
             let path_text = mount.path.to_string_lossy().into_owned();
@@ -2570,7 +2739,7 @@ impl App {
             favorites.push(Some(i));
         }
         let other = self.panels[1 - side].path.clone();
-        items.push(MenuItem::new("⇄   Druhý panel", other.to_string_lossy()));
+        items.push(MenuItem::new(t!("⇄   Druhý panel", "⇄   Other panel"), other.to_string_lossy()));
         paths.push(other);
         favorites.push(None);
         for (item, path) in remote::server_items() {
@@ -2590,8 +2759,11 @@ impl App {
             },
             |f| first_favorite + f,
         );
-        let title =
-            if side == 0 { "Levý panel · Ins přidat oblíbený" } else { "Pravý panel · Ins přidat oblíbený" };
+        let title = if side == 0 {
+            t!("Levý panel · Ins přidat oblíbený", "Left panel · Ins add favorite")
+        } else {
+            t!("Pravý panel · Ins přidat oblíbený", "Right panel · Ins add favorite")
+        };
         let menu = Menu::new(title, items).with_selected(selected);
         self.layers.push(Layer::Menu(menu, MenuPurpose::Location { side, paths, favorite: favorites }));
     }
@@ -2603,17 +2775,22 @@ impl App {
             return;
         }
         let items = paths.iter().map(|p| MenuItem::new(panel_ui::display_path(p, self.home.as_deref()), "")).collect();
-        let menu = Menu::new("Historie adresářů", items).with_selected(usize::from(paths.len() > 1));
+        let menu =
+            Menu::new(t!("Historie adresářů", "Folder history"), items).with_selected(usize::from(paths.len() > 1));
         self.layers.push(Layer::Menu(menu, MenuPurpose::DirHistory(paths)));
     }
 
     fn command_history_menu(&mut self) {
         let commands: Vec<String> = self.history.iter().rev().cloned().collect();
         if commands.is_empty() {
-            return self.message_with("Historie příkazů", vec!["Zatím žádné příkazy.".to_string()], false);
+            return self.message_with(
+                t!("Historie příkazů", "Command history"),
+                vec![t!("Zatím žádné příkazy.", "No commands yet.").to_string()],
+                false,
+            );
         }
         let items = commands.iter().map(|c| MenuItem::new(c.clone(), "")).collect();
-        let menu = Menu::new("Historie příkazů", items).filterable();
+        let menu = Menu::new(t!("Historie příkazů", "Command history"), items).filterable();
         self.layers.push(Layer::Menu(menu, MenuPurpose::CommandHistory(commands)));
     }
 
@@ -2624,12 +2801,18 @@ impl App {
             Some(OptionItem::Style) => {
                 let items = LineStyle::ALL.iter().map(|s| MenuItem::new(s.label(), "")).collect();
                 let current = LineStyle::ALL.iter().position(|s| *s == self.theme.style).unwrap_or(0);
-                self.layers.push(Layer::Menu(Menu::new("Styl čar", items).with_selected(current), MenuPurpose::Styles));
+                self.layers.push(Layer::Menu(
+                    Menu::new(t!("Styl čar", "Line style"), items).with_selected(current),
+                    MenuPurpose::Styles,
+                ));
             }
             Some(OptionItem::Palette) => {
                 let items = PaletteKind::ALL.iter().map(|p| MenuItem::new(p.label(), "")).collect();
                 let current = PaletteKind::ALL.iter().position(|p| *p == self.theme.palette).unwrap_or(0);
-                self.layers.push(Layer::Menu(Menu::new("Barvy", items).with_selected(current), MenuPurpose::Palettes));
+                self.layers.push(Layer::Menu(
+                    Menu::new(t!("Barvy", "Colors"), items).with_selected(current),
+                    MenuPurpose::Palettes,
+                ));
             }
             Some(OptionItem::View) => {
                 let items = self
@@ -2638,13 +2821,15 @@ impl App {
                     .enumerate()
                     .map(|(i, v)| {
                         let key = char::from_digit(u32::try_from((i + 1) % 10).unwrap_or(0), 10).unwrap_or('0');
-                        MenuItem::new(format!("{key}  {}", v.name), format!("{}  Ctrl+{key}", v.codes()))
+                        MenuItem::new(format!("{key}  {}", v.display_name()), format!("{}  Ctrl+{key}", v.codes()))
                             .with_hotkey(key)
                     })
                     .collect();
                 let current = self.panels[a].view;
-                self.layers
-                    .push(Layer::Menu(Menu::new("Režim zobrazení", items).with_selected(current), MenuPurpose::Views));
+                self.layers.push(Layer::Menu(
+                    Menu::new(t!("Režim zobrazení", "View mode"), items).with_selected(current),
+                    MenuPurpose::Views,
+                ));
             }
             Some(OptionItem::Sort) => {
                 let items = SortKey::ALL
@@ -2653,19 +2838,32 @@ impl App {
                     .map(|(i, k)| MenuItem::new(k.label(), format!("Ctrl+F{}", i + 3)))
                     .collect();
                 let current = SortKey::ALL.iter().position(|k| *k == self.panels[a].sort.key).unwrap_or(0);
-                self.layers.push(Layer::Menu(Menu::new("Řazení", items).with_selected(current), MenuPurpose::Sorts));
+                self.layers.push(Layer::Menu(
+                    Menu::new(t!("Řazení", "Sort by"), items).with_selected(current),
+                    MenuPurpose::Sorts,
+                ));
             }
             Some(OptionItem::Hidden) => {
                 let show = !self.panels[a].show_hidden;
                 for panel in &mut self.panels {
                     panel.set_show_hidden(show);
                 }
+                self.persist();
             }
             Some(OptionItem::Filter) => self.filter_dialog(a),
             Some(OptionItem::Icons) => {
                 let items = IconSet::ALL.iter().map(|i| MenuItem::new(i.label(), i.hint())).collect();
                 let current = IconSet::ALL.iter().position(|i| *i == self.theme.icons).unwrap_or(0);
-                self.layers.push(Layer::Menu(Menu::new("Ikony", items).with_selected(current), MenuPurpose::Icons));
+                self.layers.push(Layer::Menu(
+                    Menu::new(t!("Ikony", "Icons"), items).with_selected(current),
+                    MenuPurpose::Icons,
+                ));
+            }
+            Some(OptionItem::Language) => {
+                let items = LanguageSetting::ALL.iter().map(|l| MenuItem::new(l.label(), "")).collect();
+                let current = LanguageSetting::ALL.iter().position(|l| *l == self.config.language).unwrap_or(0);
+                let menu = Menu::new("Jazyk · Language", items).with_selected(current);
+                self.layers.push(Layer::Menu(menu, MenuPurpose::Languages));
             }
             Some(OptionItem::Find) => self.find_form(),
             Some(OptionItem::Compare) => self.compare_form(),
@@ -2681,34 +2879,84 @@ impl App {
         let panel = &self.panels[self.active];
         let brief = |label: &str| label.split(" (").next().unwrap_or(label).to_string();
         let sort = format!("{}{}", panel.sort.key.label(), if panel.sort.reverse { " ↓" } else { "" });
+        let hidden = if panel.show_hidden { t!("zobrazeny", "shown") } else { t!("skryty", "hidden") };
+        let filter =
+            if panel.filter().is_empty() { t!("vypnut", "off").to_string() } else { panel.filter().to_string() };
         let entries = [
-            (OptionItem::Find, "Hledat soubory", "Alt+F7".to_string()),
-            (OptionItem::Compare, "Porovnat adresáře", String::new()),
-            (OptionItem::UserMenu, "Uživatelské menu", "F2".to_string()),
-            (OptionItem::Style, "Styl čar", brief(self.theme.style.label())),
-            (OptionItem::Palette, "Barvy", self.theme.palette.label().to_string()),
+            (OptionItem::Find, t!("Hledat soubory", "Find files"), "Alt+F7".to_string()),
+            (OptionItem::Compare, t!("Porovnat adresáře", "Compare folders"), String::new()),
+            (OptionItem::UserMenu, t!("Uživatelské menu", "User menu"), "F2".to_string()),
+            (OptionItem::Style, t!("Styl čar", "Line style"), brief(self.theme.style.label())),
+            (OptionItem::Palette, t!("Barvy", "Colors"), self.theme.palette.label().to_string()),
             (
                 OptionItem::View,
-                "Režim zobrazení",
-                self.views.get(panel.view).map_or_else(String::new, |v| v.name.clone()),
+                t!("Režim zobrazení", "View mode"),
+                self.views.get(panel.view).map_or_else(String::new, |v| v.display_name().to_string()),
             ),
-            (OptionItem::Sort, "Řazení", sort),
-            (OptionItem::Hidden, "Skryté soubory", if panel.show_hidden { "zobrazeny" } else { "skryty" }.to_string()),
-            (
-                OptionItem::Filter,
-                "Filtr panelu",
-                if panel.filter().is_empty() { "vypnut".to_string() } else { panel.filter().to_string() },
-            ),
-            (OptionItem::Icons, "Ikony", self.theme.icons.label().to_string()),
-            (OptionItem::Help, "Nápověda", "F1".to_string()),
-            (OptionItem::Quit, "Konec", "F10".to_string()),
+            (OptionItem::Sort, t!("Řazení", "Sort by"), sort),
+            (OptionItem::Hidden, t!("Skryté soubory", "Hidden files"), hidden.to_string()),
+            (OptionItem::Filter, t!("Filtr panelu", "Panel filter"), filter),
+            (OptionItem::Icons, t!("Ikony", "Icons"), self.theme.icons.label().to_string()),
+            (OptionItem::Language, "Jazyk · Language", self.config.language.label().to_string()),
+            (OptionItem::Help, t!("Nápověda", "Help"), "F1".to_string()),
+            (OptionItem::Quit, t!("Konec", "Quit"), "F10".to_string()),
         ];
         let items = entries.iter().map(|(_, label, hint)| MenuItem::new(*label, hint.clone())).collect();
         let actions = entries.iter().map(|(item, ..)| *item).collect();
-        self.layers.push(Layer::Menu(Menu::new("Nastavení", items), MenuPurpose::Options(actions)));
+        let menu = Menu::new(t!("Nastavení", "Options"), items);
+        self.layers.push(Layer::Menu(menu, MenuPurpose::Options(actions)));
+    }
+
+    /// A choice in one of the F9 settings menus.
+    fn on_setting_menu(&mut self, index: usize, purpose: &MenuPurpose) {
+        let a = self.active;
+        match purpose {
+            MenuPurpose::Styles => {
+                if let Some(style) = LineStyle::ALL.get(index) {
+                    self.theme.set_style(*style);
+                }
+            }
+            MenuPurpose::Palettes => {
+                if let Some(palette) = PaletteKind::ALL.get(index) {
+                    self.theme.set_palette(*palette);
+                }
+            }
+            MenuPurpose::Icons => {
+                if let Some(icons) = IconSet::ALL.get(index) {
+                    self.theme.icons = *icons;
+                }
+            }
+            MenuPurpose::Views => self.set_view(a, index),
+            MenuPurpose::Languages => {
+                if let Some(setting) = LanguageSetting::ALL.get(index) {
+                    self.config.language = *setting;
+                    nearmc_core::i18n::set_language(setting.resolve());
+                }
+            }
+            MenuPurpose::Sorts => {
+                if let Some(key) = SortKey::ALL.get(index) {
+                    self.panels[a].set_sort(*key);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn on_menu(&mut self, index: usize, purpose: MenuPurpose) -> Option<Request> {
+        // Settings chosen in F9 are saved at once.
+        if matches!(
+            purpose,
+            MenuPurpose::Styles
+                | MenuPurpose::Palettes
+                | MenuPurpose::Icons
+                | MenuPurpose::Views
+                | MenuPurpose::Sorts
+                | MenuPurpose::Languages
+        ) {
+            self.on_setting_menu(index, &purpose);
+            self.persist();
+            return None;
+        }
         let a = self.active;
         match purpose {
             MenuPurpose::Location { side, paths, .. } if paths.get(index) == Some(&remote::new_connection_item()) => {
@@ -2732,29 +2980,14 @@ impl App {
                 }
             }
             MenuPurpose::Options(actions) => return self.on_option(actions.get(index).copied()),
-            MenuPurpose::Styles => {
-                if let Some(style) = LineStyle::ALL.get(index) {
-                    self.theme.set_style(*style);
-                }
-            }
-            MenuPurpose::Palettes => {
-                if let Some(palette) = PaletteKind::ALL.get(index) {
-                    self.theme.set_palette(*palette);
-                }
-            }
-            MenuPurpose::Icons => {
-                if let Some(icons) = IconSet::ALL.get(index) {
-                    self.theme.icons = *icons;
-                }
-            }
-            MenuPurpose::Views => self.set_view(a, index),
+            MenuPurpose::Styles
+            | MenuPurpose::Palettes
+            | MenuPurpose::Icons
+            | MenuPurpose::Views
+            | MenuPurpose::Sorts
+            | MenuPurpose::Languages => {}
             MenuPurpose::Encodings => self.on_encoding(index),
             MenuPurpose::User { title, items } => return self.on_user_item(&title, items, index),
-            MenuPurpose::Sorts => {
-                if let Some(key) = SortKey::ALL.get(index) {
-                    self.panels[a].set_sort(*key);
-                }
-            }
         }
         None
     }
@@ -2778,7 +3011,14 @@ impl App {
         let c = &theme.colors;
         draw::fill(buf, area, Theme::style(c.cmd_fg, c.screen_bg));
         if area.width < 40 || area.height < 10 {
-            draw::text(buf, area.x, area.y, "Okno je příliš malé", area.width, Theme::style(c.cmd_fg, c.screen_bg));
+            draw::text(
+                buf,
+                area.x,
+                area.y,
+                t!("Okno je příliš malé", "Window is too small"),
+                area.width,
+                Theme::style(c.cmd_fg, c.screen_bg),
+            );
             return None;
         }
         if let Some(index) = self.render_viewer(area, buf, &theme) {
@@ -2812,7 +3052,12 @@ impl App {
         let cmd_area = Rect::new(area.x, area.y + panels_h, area.width, 1);
         let mut cursor = Some(dialog::command_line(buf, cmd_area, &prompt, &self.cmdline, &theme));
         self.key_bar_y = area.y + area.height - 1;
-        self.key_bar = dialog::key_bar(buf, Rect::new(area.x, self.key_bar_y, area.width, 1), &KEY_LABELS, &theme);
+        self.key_bar = dialog::key_bar(
+            buf,
+            Rect::new(area.x, self.key_bar_y, area.width, 1),
+            t!(&KEY_LABELS, &KEY_LABELS_EN),
+            &theme,
+        );
         if let Some(pattern) = &self.quick {
             cursor = Some(panel_ui::quick_search(buf, rects[self.active], pattern, &theme));
         }
@@ -3489,6 +3734,44 @@ edit = "vim %s -- %d"
         press(&mut app, KeyCode::Backspace, Mods::NONE);
         press(&mut app, KeyCode::Enter, Mods::NONE);
         assert!(shows(&app, 0, "notes.txt"));
+    }
+
+    /// Histories and directories come back in the next run; a palette
+    /// picked in F9 is saved at once.
+    #[test]
+    fn state_and_settings_outlive_the_app() {
+        let dir = fixture();
+        let config = tempfile::tempdir().unwrap();
+        let config_path = config.path().join("config.toml");
+        let options = || Options {
+            left: dir.path().to_path_buf(),
+            right: dir.path().to_path_buf(),
+            config_path: Some(config_path.clone()),
+            waker: None,
+        };
+        let mut app = App::new(options());
+        settle(&mut app);
+        type_text(&mut app, "echo ahoj");
+        assert!(matches!(press(&mut app, KeyCode::Enter, Mods::NONE).request, Some(Request::Shell { .. })));
+        app.load(1, dir.path().join("alpha"), None);
+        settle(&mut app);
+        app.active = 1;
+        app.mask_history.push("*.rs".to_string());
+        // F9 → Barvy → Dracula: in the file before nearmc ends.
+        app.on_setting_menu(4, &MenuPurpose::Palettes);
+        app.persist();
+        assert_eq!(Config::load(&config_path).palette, PaletteKind::Dracula);
+        app.save_config().unwrap();
+        drop(app);
+
+        let state = State::load(&State::path_beside(&config_path));
+        assert_eq!(state.right, Some(dir.path().join("alpha")));
+        let app = App::new(options());
+        assert_eq!(app.history, ["echo ahoj"]);
+        assert_eq!(app.mask_history, ["*.rs"]);
+        assert_eq!(app.active, 1);
+        assert!(app.panel(1).history.contains(&dir.path().join("alpha")));
+        assert_eq!(app.theme.palette, PaletteKind::Dracula);
     }
 
     #[test]

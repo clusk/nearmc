@@ -28,6 +28,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
+use nearmc_core::t;
+
 pub use delete::{DeleteMode, delete};
 pub use misc::{LinkKind, chmod, compare, link, measure, mkdir, relative_path, sizes, unique_name};
 pub use transfer::{Existing, Mode, TransferOptions, transfer};
@@ -193,23 +195,23 @@ pub fn describe(err: &io::Error) -> String {
         return inner.to_string();
     }
     let text = match err.kind() {
-        K::NotFound => "neexistuje",
-        K::PermissionDenied => "přístup odepřen",
-        K::AlreadyExists => "už existuje",
-        K::StorageFull => "na disku není místo",
-        K::QuotaExceeded => "překročena kvóta",
-        K::ReadOnlyFilesystem => "disk je jen pro čtení",
-        K::DirectoryNotEmpty => "adresář není prázdný",
-        K::IsADirectory => "je to adresář",
-        K::NotADirectory => "není to adresář",
-        K::InvalidFilename => "neplatný název",
-        K::FileTooLarge => "soubor je pro cílový disk příliš velký",
-        K::ResourceBusy => "soubor se právě používá",
-        K::ExecutableFileBusy => "program právě běží",
-        K::StaleNetworkFileHandle => "síťový soubor už není platný",
-        K::TooManyLinks => "příliš mnoho odkazů",
-        K::Unsupported => "tento disk to neumí",
-        K::Interrupted => "přerušeno",
+        K::NotFound => t!("neexistuje", "does not exist"),
+        K::PermissionDenied => t!("přístup odepřen", "permission denied"),
+        K::AlreadyExists => t!("už existuje", "already exists"),
+        K::StorageFull => t!("na disku není místo", "no space left on the disk"),
+        K::QuotaExceeded => t!("překročena kvóta", "quota exceeded"),
+        K::ReadOnlyFilesystem => t!("disk je jen pro čtení", "the disk is read-only"),
+        K::DirectoryNotEmpty => t!("adresář není prázdný", "folder is not empty"),
+        K::IsADirectory => t!("je to adresář", "is a folder"),
+        K::NotADirectory => t!("není to adresář", "not a folder"),
+        K::InvalidFilename => t!("neplatný název", "invalid name"),
+        K::FileTooLarge => t!("soubor je pro cílový disk příliš velký", "the file is too large for the target disk"),
+        K::ResourceBusy => t!("soubor se právě používá", "the file is in use"),
+        K::ExecutableFileBusy => t!("program právě běží", "the program is running"),
+        K::StaleNetworkFileHandle => t!("síťový soubor už není platný", "stale network file handle"),
+        K::TooManyLinks => t!("příliš mnoho odkazů", "too many links"),
+        K::Unsupported => t!("tento disk to neumí", "not supported by this disk"),
+        K::Interrupted => t!("přerušeno", "interrupted"),
         _ => return err.to_string(),
     };
     text.to_string()

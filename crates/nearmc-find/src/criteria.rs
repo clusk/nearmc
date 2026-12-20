@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
+use nearmc_core::tf;
 use nearmc_viewer::{Encoding, Query};
 
 /// Which files a search reports.
@@ -92,9 +93,9 @@ pub fn parse_size(text: &str) -> Result<Option<u64>, String> {
         "m" | "mi" => 1 << 20,
         "g" | "gi" => 1 << 30,
         "t" | "ti" => 1 << 40,
-        _ => return Err(format!("„{text}“ není velikost (zkuste 100, 10K, 5M nebo 1G)")),
+        _ => return Err(not_a_size(text)),
     };
-    let value: f64 = number.parse().map_err(|_| format!("„{text}“ není velikost (zkuste 100, 10K, 5M nebo 1G)"))?;
+    let value: f64 = number.parse().map_err(|_| not_a_size(text))?;
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -103,6 +104,10 @@ pub fn parse_size(text: &str) -> Result<Option<u64>, String> {
     )]
     let bytes = (value * factor as f64).round() as u64;
     Ok(Some(bytes))
+}
+
+fn not_a_size(text: &str) -> String {
+    tf!("„{text}“ není velikost (zkuste 100, 10K, 5M nebo 1G)", "“{text}” is not a size (try 100, 10K, 5M or 1G)")
 }
 
 /// A time such as `2026-12-01`, `1.12.2026 14:30`, `dnes`, `včera`, or an
@@ -117,7 +122,12 @@ pub fn parse_time(text: &str, end_of_day: bool, now: SystemTime) -> Result<Optio
     if text.is_empty() {
         return Ok(None);
     }
-    let bad = || format!("„{text}“ není datum (zkuste 2026-12-01, 1.12.2026, dnes, 7d nebo 12h)");
+    let bad = || {
+        tf!(
+            "„{text}“ není datum (zkuste 2026-12-01, 1.12.2026, dnes, 7d nebo 12h)",
+            "“{text}” is not a date (try 2026-12-01, 1.12.2026, today, 7d or 12h)"
+        )
+    };
     let lower = text.to_lowercase();
     if let Some(age) = parse_age(&lower) {
         return Ok(Some(now.checked_sub(age).unwrap_or(SystemTime::UNIX_EPOCH)));

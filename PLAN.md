@@ -523,6 +523,13 @@ Zbývá z fází 1, 3 a 4: trvalý shell na Windows (ConPTY), fish a PowerShell,
 - Perzistence historií a stavu panelů mezi spuštěními.
 - Čeština a angličtina.
 
+Hotovo (rozpracované pro 0.9.0):
+- Palety MC a Dracula; nastavení z F9 se ukládá hned.
+- `state.toml` vedle `config.toml`: historie příkazů, adresářů a dialogů, aktivní panel, adresář pravého panelu.
+- i18n bez katalogů: každý text je v kódu dvakrát, `t!("česky", "in English")` a `tf!` pro formátování (nearmc-core `i18n`). Překlad tak nemůže chybět ani zastarat. Jazyk z configu (`auto` podle `LANG`/`LC_*`, `cs`, `en`), přepínání v F9 za běhu. Názvy výchozích režimů se překládají jen při zobrazení, v configu zůstávají jako data. Test `tests/english.rs` projde obrazovky v angličtině a hlídá, že na nich není čeština.
+
+Zbývá: keymap profily (FAR / MC), úprava barev palety v F9.
+
 ### Fáze 9: GPU frontend `nearmc-desktop` (≈3 týdny)
 - Terminálový frontend je hotový jako první (viz „Změna pořadí“).
 - Renderer zkopírovaný z uwterm (wgpu, glyph atlas, instancované quady), winit okno na Linuxu, Windows a macOS.

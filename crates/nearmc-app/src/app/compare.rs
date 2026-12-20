@@ -6,7 +6,8 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use nearmc_core::format::plural;
-use nearmc_core::{Entry, Panel};
+use nearmc_core::i18n::is_english;
+use nearmc_core::{Entry, Panel, t};
 use nearmc_ui::{Check, Form};
 use nearmc_vfs::ops;
 
@@ -101,30 +102,47 @@ impl App {
     /// F9 → "Porovnat adresáře".
     pub(super) fn compare_form(&mut self) {
         if !self.sides.iter().all(super::Side::is_files) {
-            self.message("Porovnat adresáře", vec!["Oba panely musí ukazovat soubory.".to_string()]);
+            self.message(
+                t!("Porovnat adresáře", "Compare folders"),
+                vec![t!("Oba panely musí ukazovat soubory.", "Both panels must show files.").to_string()],
+            );
             return;
         }
         let other = 1 - self.active;
-        if self.refuse_on_server(self.active, "Porovnávat adresáře na serveru zatím neumím.")
-            || self.refuse_on_server(other, "Porovnávat adresáře na serveru zatím neumím.")
-        {
+        let refusal =
+            t!("Porovnávat adresáře na serveru zatím neumím.", "Comparing folders on a server is not supported yet.");
+        if self.refuse_on_server(self.active, refusal) || self.refuse_on_server(other, refusal) {
             return;
         }
         let d = self.compare_defaults;
-        let form = Form::new("Porovnat adresáře")
-            .text("Vybrat soubory, které druhý panel nemá, a z ostatních:")
+        let form = Form::new(t!("Porovnat adresáře", "Compare folders"))
+            .text(t!(
+                "Vybrat soubory, které druhý panel nemá, a z ostatních:",
+                "Select files the other panel lacks, and of the others:"
+            ))
             .radio_column(
                 0,
-                &[
-                    "&novější (stejný čas a jiná velikost: oba)",
-                    "&jen ty s jinou velikostí",
-                    "jen ty s jiným &obsahem (čte soubory)",
-                ],
+                t!(
+                    &[
+                        "&novější (stejný čas a jiná velikost: oba)",
+                        "&jen ty s jinou velikostí",
+                        "jen ty s jiným &obsahem (čte soubory)",
+                    ],
+                    &[
+                        "&newer (same time and other size: both)",
+                        "only those of different si&ze",
+                        "only those with different con&tent (reads files)",
+                    ]
+                ),
                 d.mode,
             )
-            .check("dirs", "Vybrat i &adresáře, které druhý panel nemá", Check::from_bool(d.dirs))
+            .check(
+                "dirs",
+                t!("Vybrat i &adresáře, které druhý panel nemá", "Also select &folders the other panel lacks"),
+                Check::from_bool(d.dirs),
+            )
             .separator()
-            .buttons(&["&Porovnat", "&Zrušit"], 0);
+            .buttons(t!(&["&Porovnat", "&Zrušit"], &["Com&pare", "&Cancel"]), 0);
         self.layers.push(Layer::Form(form, FormPurpose::Compare));
     }
 
@@ -144,7 +162,7 @@ impl App {
         let (left, right) = (self.panels[0].path.clone(), self.panels[1].path.clone());
         let pairs: Vec<(PathBuf, PathBuf)> = result.pairs.iter().map(|(a, b)| (left.join(a), right.join(b))).collect();
         self.compare_pairs = result.pairs;
-        self.start_job(JobKind::Compare, "Porovnání", self.active, None, move |control, ui| {
+        self.start_job(JobKind::Compare, t!("Porovnání", "Compare"), self.active, None, move |control, ui| {
             ops::compare(&pairs, control, ui)
         });
     }
@@ -160,7 +178,11 @@ impl App {
             self.panels[1].selection.insert(b.clone());
         }
         if report.cancelled {
-            self.message_with("Porovnat adresáře", vec!["Porovnání obsahu bylo přerušeno.".to_string()], false);
+            self.message_with(
+                t!("Porovnat adresáře", "Compare folders"),
+                vec![t!("Porovnání obsahu bylo přerušeno.", "The content comparison was aborted.").to_string()],
+                false,
+            );
             return;
         }
         let errors: Vec<String> =
@@ -172,19 +194,23 @@ impl App {
         let count = |panel: &Panel| panel.selection.len();
         let (left, right) = (count(&self.panels[0]), count(&self.panels[1]));
         let mut lines = if left + right == 0 {
-            vec!["Obsah adresářů je stejný.".to_string()]
+            vec![t!("Obsah adresářů je stejný.", "The folders have the same content.").to_string()]
         } else {
             let side = |n: usize, place: &str| {
-                let verb = plural(n, "vybrána", "vybrány", "vybráno");
-                format!("{place}: {verb} {n} {}", plural(n, "položka", "položky", "položek"))
+                if is_english() {
+                    format!("{place}: {n} {} selected", if n == 1 { "item" } else { "items" })
+                } else {
+                    let verb = plural(n, "vybrána", "vybrány", "vybráno");
+                    format!("{place}: {verb} {n} {}", plural(n, "položka", "položky", "položek"))
+                }
             };
-            vec![side(left, "Vlevo"), side(right, "Vpravo")]
+            vec![side(left, t!("Vlevo", "Left")), side(right, t!("Vpravo", "Right"))]
         };
         if !errors.is_empty() {
-            lines.push("Nečitelné (vybrány):".to_string());
+            lines.push(t!("Nečitelné (vybrány):", "Unreadable (selected):").to_string());
             lines.extend(errors.iter().cloned());
         }
-        self.message_with("Porovnat adresáře", lines, false);
+        self.message_with(t!("Porovnat adresáře", "Compare folders"), lines, false);
     }
 }
 

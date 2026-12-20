@@ -1646,6 +1646,7 @@ version = "0.8.0"
 dependencies = [
  "data-encoding",
  "hmac",
+ "nearmc-core",
  "nearmc-net",
  "rand 0.10.5",
  "russh",
@@ -1660,6 +1661,7 @@ name = "nearmc-shell"
 version = "0.8.0"
 dependencies = [
  "anyhow",
+ "nearmc-core",
  "portable-pty",
  "tempfile",
 ]
@@ -1670,6 +1672,7 @@ version = "0.8.0"
 dependencies = [
  "anyhow",
  "nearmc-app",
+ "nearmc-core",
  "nearmc-shell",
  "ratatui",
  "rustix",

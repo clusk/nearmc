@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use nearmc_core::MaskSet;
+use nearmc_core::{MaskSet, t};
 use ratatui_core::style::{Color, Modifier, Style};
 use serde::{Deserialize, Serialize};
 
@@ -27,13 +27,13 @@ impl LineStyle {
     pub const ALL: [Self; 5] = [Self::Modern, Self::Minimal, Self::Bold, Self::Edge, Self::FarClassic];
 
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Modern => "Moderní (tenké linky, zaoblené rohy)",
-            Self::Minimal => "Minimalistický (bez rámečků)",
-            Self::Bold => "Tučný",
-            Self::Edge => "Okrajový (tenký rámeček na hraně)",
-            Self::FarClassic => "FAR klasik (dvojité čáry)",
+            Self::Modern => t!("Moderní (tenké linky, zaoblené rohy)", "Modern (thin lines, rounded corners)"),
+            Self::Minimal => t!("Minimalistický (bez rámečků)", "Minimal (no frames)"),
+            Self::Bold => t!("Tučný", "Bold"),
+            Self::Edge => t!("Okrajový (tenký rámeček na hraně)", "Edge (thin frame on the cell edges)"),
+            Self::FarClassic => t!("FAR klasik (dvojité čáry)", "FAR classic (double lines)"),
         }
     }
 }
@@ -56,20 +56,20 @@ impl IconSet {
     pub const ALL: [Self; 3] = [Self::Off, Self::Simple, Self::Nerd];
 
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Off => "Bez ikon",
-            Self::Simple => "Jednoduché",
+            Self::Off => t!("Bez ikon", "No icons"),
+            Self::Simple => t!("Jednoduché", "Simple"),
             Self::Nerd => "Nerd Font",
         }
     }
 
     #[must_use]
-    pub const fn hint(self) -> &'static str {
+    pub fn hint(self) -> &'static str {
         match self {
             Self::Off => "",
-            Self::Simple => "běžné znaky, fungují s každým písmem",
-            Self::Nerd => "potřebuje písmo Nerd Font v terminálu",
+            Self::Simple => t!("běžné znaky, fungují s každým písmem", "plain symbols, work with any font"),
+            Self::Nerd => t!("potřebuje písmo Nerd Font v terminálu", "needs a Nerd Font in the terminal"),
         }
     }
 }
@@ -102,17 +102,22 @@ pub enum PaletteKind {
     Dark,
     FarBlue,
     Light,
+    /// Midnight Commander's default look.
+    Mc,
+    Dracula,
 }
 
 impl PaletteKind {
-    pub const ALL: [Self; 3] = [Self::Dark, Self::FarBlue, Self::Light];
+    pub const ALL: [Self; 5] = [Self::Dark, Self::FarBlue, Self::Light, Self::Mc, Self::Dracula];
 
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Dark => "Tmavé",
-            Self::FarBlue => "FAR modré",
-            Self::Light => "Světlé",
+            Self::Dark => t!("Tmavé", "Dark"),
+            Self::FarBlue => t!("FAR modré", "FAR blue"),
+            Self::Light => t!("Světlé", "Light"),
+            Self::Mc => "MC",
+            Self::Dracula => "Dracula",
         }
     }
 }
@@ -310,7 +315,7 @@ const fn rgb(hex: u32) -> Color {
 
 impl Palette {
     #[must_use]
-    #[allow(clippy::too_many_lines, reason = "three palettes spelled out")]
+    #[allow(clippy::too_many_lines, reason = "the palettes spelled out")]
     pub const fn of(kind: PaletteKind) -> Self {
         match kind {
             PaletteKind::Dark => Self {
@@ -453,6 +458,100 @@ impl Palette {
                 danger_fg: rgb(0x005c_1a1a),
                 danger_bg: rgb(0x00fd_ecea),
                 danger_border: rgb(0x00c6_2828),
+            },
+            PaletteKind::Mc => Self {
+                screen_bg: rgb(0x0000_0000),
+                panel_bg: rgb(0x0000_00aa),
+                panel_fg: rgb(0x00aa_aaaa),
+                border: rgb(0x00aa_aaaa),
+                border_active: rgb(0x00ff_ffff),
+                title: rgb(0x00aa_aaaa),
+                title_active_fg: rgb(0x0000_0000),
+                title_active_bg: rgb(0x0000_aaaa),
+                header: rgb(0x00ff_ff55),
+                dir: rgb(0x00ff_ffff),
+                exec: rgb(0x0055_ff55),
+                link: rgb(0x00aa_aaaa),
+                broken: rgb(0x00ff_5555),
+                hidden: rgb(0x0055_55ff),
+                archive: rgb(0x00ff_55ff),
+                media: rgb(0x0055_ffff),
+                doc: rgb(0x00aa_aaaa),
+                code: rgb(0x00aa_aaaa),
+                temp: rgb(0x0055_5555),
+                cursor_fg: rgb(0x0000_0000),
+                cursor_bg: rgb(0x0000_aaaa),
+                cursor_keeps_color: false,
+                selected: rgb(0x00ff_ff55),
+                status: rgb(0x00aa_aaaa),
+                info: rgb(0x00ff_ff55),
+                cmd_fg: rgb(0x00aa_aaaa),
+                cmd_bg: rgb(0x0000_0000),
+                prompt: rgb(0x00aa_aaaa),
+                key_num_fg: rgb(0x00aa_aaaa),
+                key_num_bg: rgb(0x0000_0000),
+                key_label_fg: rgb(0x0000_0000),
+                key_label_bg: rgb(0x0000_aaaa),
+                dialog_fg: rgb(0x0000_0000),
+                dialog_bg: rgb(0x00aa_aaaa),
+                dialog_border: rgb(0x00ff_ffff),
+                dialog_title: rgb(0x0000_00aa),
+                input_fg: rgb(0x0000_0000),
+                input_bg: rgb(0x0000_aaaa),
+                focus_fg: rgb(0x0000_0000),
+                focus_bg: rgb(0x0000_aaaa),
+                button_fg: rgb(0x0000_0000),
+                button_bg: rgb(0x00aa_aaaa),
+                danger_fg: rgb(0x00ff_ffff),
+                danger_bg: rgb(0x00aa_0000),
+                danger_border: rgb(0x00ff_ffff),
+            },
+            PaletteKind::Dracula => Self {
+                screen_bg: rgb(0x0021_222c),
+                panel_bg: rgb(0x0028_2a36),
+                panel_fg: rgb(0x00f8_f8f2),
+                border: rgb(0x0044_475a),
+                border_active: rgb(0x00bd_93f9),
+                title: rgb(0x0062_72a4),
+                title_active_fg: rgb(0x0028_2a36),
+                title_active_bg: rgb(0x00bd_93f9),
+                header: rgb(0x0062_72a4),
+                dir: rgb(0x00f8_f8f2),
+                exec: rgb(0x0050_fa7b),
+                link: rgb(0x008b_e9fd),
+                broken: rgb(0x00ff_5555),
+                hidden: rgb(0x0062_72a4),
+                archive: rgb(0x00ff_b86c),
+                media: rgb(0x00ff_79c6),
+                doc: rgb(0x00f1_fa8c),
+                code: rgb(0x00bd_93f9),
+                temp: rgb(0x0062_72a4),
+                cursor_fg: rgb(0x00f8_f8f2),
+                cursor_bg: rgb(0x0044_475a),
+                cursor_keeps_color: true,
+                selected: rgb(0x00f1_fa8c),
+                status: rgb(0x00f8_f8f2),
+                info: rgb(0x00bd_93f9),
+                cmd_fg: rgb(0x00f8_f8f2),
+                cmd_bg: rgb(0x0021_222c),
+                prompt: rgb(0x0050_fa7b),
+                key_num_fg: rgb(0x00ff_79c6),
+                key_num_bg: rgb(0x0021_222c),
+                key_label_fg: rgb(0x00f8_f8f2),
+                key_label_bg: rgb(0x0034_3746),
+                dialog_fg: rgb(0x00f8_f8f2),
+                dialog_bg: rgb(0x0034_3746),
+                dialog_border: rgb(0x00bd_93f9),
+                dialog_title: rgb(0x00ff_79c6),
+                input_fg: rgb(0x00f8_f8f2),
+                input_bg: rgb(0x0044_475a),
+                focus_fg: rgb(0x0028_2a36),
+                focus_bg: rgb(0x00bd_93f9),
+                button_fg: rgb(0x00f8_f8f2),
+                button_bg: rgb(0x0044_475a),
+                danger_fg: rgb(0x00f8_f8f2),
+                danger_bg: rgb(0x004a_2030),
+                danger_border: rgb(0x00ff_5555),
             },
         }
     }

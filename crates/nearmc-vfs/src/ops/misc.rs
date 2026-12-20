@@ -6,6 +6,8 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use nearmc_core::t;
+
 use super::transfer::list;
 use super::{Cancelled, Control, Ctx, Report, Stop, TreeSize, Ui, describe, step};
 
@@ -149,7 +151,7 @@ fn read_full(file: &mut fs::File, buf: &mut [u8]) -> io::Result<usize> {
 /// When it already exists or cannot be created.
 pub fn mkdir(path: &Path) -> io::Result<()> {
     if fs::symlink_metadata(path).is_ok() {
-        return Err(io::Error::new(io::ErrorKind::AlreadyExists, "už existuje"));
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, t!("už existuje", "already exists")));
     }
     fs::create_dir_all(path)
 }
@@ -186,7 +188,8 @@ pub fn link(
             (false, _) => target.to_path_buf(),
         };
         ctx.begin(source, Some(&dest), 0);
-        let made = ctx.attempt(&dest, "Nelze vytvořit odkaz", |_| make_link(source, &dest, kind));
+        let made =
+            ctx.attempt(&dest, t!("Nelze vytvořit odkaz", "Cannot create link"), |_| make_link(source, &dest, kind));
         ctx.finish();
         match made {
             Ok(()) => done += 1,
@@ -200,9 +203,10 @@ pub fn link(
 fn make_link(source: &Path, dest: &Path, kind: LinkKind) -> io::Result<()> {
     let dir = source.is_dir();
     match kind {
-        LinkKind::Hard if fs::symlink_metadata(source)?.is_dir() => {
-            Err(io::Error::new(io::ErrorKind::InvalidInput, "pevný odkaz na adresář vytvořit nejde"))
-        }
+        LinkKind::Hard if fs::symlink_metadata(source)?.is_dir() => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            t!("pevný odkaz na adresář vytvořit nejde", "cannot create a hard link to a folder"),
+        )),
         LinkKind::Hard => fs::hard_link(source, dest),
         LinkKind::Symbolic => symlink(source, dest, dir),
         LinkKind::Relative => {
@@ -231,7 +235,10 @@ pub(crate) fn symlink(target: &Path, link: &Path, dir: bool) -> io::Result<()> {
     #[cfg(not(any(unix, windows)))]
     {
         let _ = (target, link, dir);
-        Err(io::Error::new(io::ErrorKind::Unsupported, "symbolické odkazy tu nejsou"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            t!("symbolické odkazy tu nejsou", "symbolic links are not supported here"),
+        ))
     }
 }
 
@@ -277,7 +284,7 @@ pub fn chmod(paths: &[PathBuf], set: u32, clear: u32, recursive: bool, control: 
 
 fn change_mode(ctx: &mut Ctx<'_>, path: &Path, set: u32, clear: u32, recursive: bool) -> Result<bool, Cancelled> {
     ctx.begin(path, None, 0);
-    let meta = match ctx.attempt(path, "Nelze načíst", |_| fs::symlink_metadata(path)) {
+    let meta = match ctx.attempt(path, t!("Nelze načíst", "Cannot read"), |_| fs::symlink_metadata(path)) {
         Ok(meta) => meta,
         Err(Stop::Cancel) => return Err(Cancelled),
         Err(_) => {
@@ -302,7 +309,7 @@ fn change_mode(ctx: &mut Ctx<'_>, path: &Path, set: u32, clear: u32, recursive: 
             current = opened;
         }
         ctx.finish();
-        let names = step!(ctx.attempt(path, "Nelze číst adresář", |_| list(path)));
+        let names = step!(ctx.attempt(path, t!("Nelze číst adresář", "Cannot read folder"), |_| list(path)));
         for name in names {
             complete &= change_mode(ctx, &path.join(name), set, clear, recursive)?;
         }
@@ -318,7 +325,10 @@ fn change_mode(ctx: &mut Ctx<'_>, path: &Path, set: u32, clear: u32, recursive: 
 }
 
 fn set_mode(ctx: &mut Ctx<'_>, path: &Path, mode: u32) -> Result<bool, Cancelled> {
-    step!(ctx.attempt(path, "Nelze změnit práva", |_| fs::set_permissions(path, permissions_of(path, mode)?)));
+    step!(ctx.attempt(path, t!("Nelze změnit práva", "Cannot change permissions"), |_| fs::set_permissions(
+        path,
+        permissions_of(path, mode)?
+    )));
     Ok(true)
 }
 
@@ -387,7 +397,7 @@ pub(crate) fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
         }
     }
     if fs::symlink_metadata(to).is_ok() {
-        return Err(io::Error::new(io::ErrorKind::AlreadyExists, "cíl už existuje"));
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, t!("cíl už existuje", "the target already exists")));
     }
     fs::rename(from, to)
 }

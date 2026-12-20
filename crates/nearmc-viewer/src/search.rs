@@ -3,6 +3,8 @@
 
 use std::time::{Duration, Instant};
 
+use nearmc_core::{t, tf};
+
 use crate::encoding::Encoding;
 use crate::source::Source;
 
@@ -58,7 +60,7 @@ impl Pattern {
                     let mut encoded: Vec<Vec<u8>> = variants.into_iter().filter_map(|v| encoding.encode(v)).collect();
                     encoded.dedup();
                     if encoded.is_empty() {
-                        Err(format!("Znak „{c}“ v kódování {} není", encoding.name()))
+                        Err(tf!("Znak „{c}“ v kódování {} není", "Character “{c}” is not in {}", encoding.name()))
                     } else {
                         Ok(encoded)
                     }
@@ -66,7 +68,7 @@ impl Pattern {
                 .collect::<Result<_, _>>()?
         };
         if units.is_empty() {
-            return Err("Není co hledat".to_string());
+            return Err(t!("Není co hledat", "Nothing to search for").to_string());
         }
         let mut first = [false; 256];
         for variant in &units[0] {
@@ -182,9 +184,12 @@ fn parse_hex(text: &str) -> Result<Vec<u8>, String> {
         .filter(|c| !c.is_whitespace())
         .map(|c| c.to_digit(16).and_then(|d| u8::try_from(d).ok()))
         .collect::<Option<_>>()
-        .ok_or_else(|| "Šestnáctkový zápis smí mít jen číslice 0–9 a A–F".to_string())?;
+        .ok_or_else(|| {
+            t!("Šestnáctkový zápis smí mít jen číslice 0–9 a A–F", "Hex may only contain digits 0–9 and A–F")
+                .to_string()
+        })?;
     if !digits.len().is_multiple_of(2) {
-        return Err("Šestnáctkový zápis potřebuje dvě číslice na bajt".to_string());
+        return Err(t!("Šestnáctkový zápis potřebuje dvě číslice na bajt", "Hex needs two digits per byte").to_string());
     }
     Ok(digits.chunks(2).map(|pair| pair[0] << 4 | pair[1]).collect())
 }

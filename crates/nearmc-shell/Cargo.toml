@@ -8,6 +8,7 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+nearmc-core.workspace = true
 anyhow.workspace = true
 portable-pty.workspace = true
 tempfile.workspace = true

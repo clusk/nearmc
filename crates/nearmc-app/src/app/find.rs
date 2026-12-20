@@ -2,11 +2,11 @@
 //! runs) and the temporary panel the results can go to.
 
 use std::ffi::OsString;
-use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use nearmc_core::format::{self, plural};
+use nearmc_core::{t, tf};
 use nearmc_find::{ContentQuery, Criteria, Encodings, Hit, Matcher, Search, parse_size, parse_time};
 use nearmc_ui::dialog::{ListDialog, MenuItem};
 use nearmc_ui::panel as panel_ui;
@@ -22,8 +22,19 @@ use crate::keys::{Key, KeyCode};
 const ENCODINGS: [&str; 3] = ["UTF-8", "Windows-1250", "UTF-16 LE"];
 
 const BUTTONS: [&str; 5] = ["Pře&jít", "&Zobrazit", "&Panel", "&Nové hledání", "&Stop"];
+const BUTTONS_EN: [&str; 5] = ["&Go to", "&View", "&Panel", "&New search", "&Stop"];
 const STOP: usize = 4;
 const CLOSE: &str = "Za&vřít";
+const CLOSE_EN: &str = "&Close";
+
+/// The buttons of the results window in the current language.
+fn buttons() -> [&'static str; 5] {
+    t!(BUTTONS, BUTTONS_EN)
+}
+
+fn close() -> &'static str {
+    t!(CLOSE, CLOSE_EN)
+}
 
 /// Width of the labels before the inputs of the search dialog.
 const W: usize = 18;
@@ -108,62 +119,81 @@ fn remember(history: &mut Vec<String>, text: &str) {
     }
 }
 
-/// Seconds with a decimal comma.
+/// Seconds with a decimal comma (a point in English).
 fn seconds(duration: Duration) -> String {
-    format!("{:.1} s", duration.as_secs_f64()).replace('.', ",")
+    let text = format!("{:.1} s", duration.as_secs_f64());
+    t!(text.replace('.', ","), text)
 }
 
 impl App {
     /// Alt+F7: the search dialog.
     pub(super) fn find_form(&mut self) {
-        if self.refuse_on_server(self.active, "Hledat soubory na serveru zatím neumím.") {
+        if self.refuse_on_server(
+            self.active,
+            t!("Hledat soubory na serveru zatím neumím.", "Finding files on a server is not supported yet."),
+        ) {
             return;
         }
         let d = self.find_defaults.clone();
         let root = self.panels[self.active].path.to_string_lossy().into_owned();
         let check = Check::from_bool;
-        let form = Form::new("Hledat soubory")
-            .row(|r| r.label_w("&Maska souborů:", W).input("masks", &d.masks, self.mask_history.clone()))
-            .row(|r| r.label_w("Obsahující &text:", W).input("text", &d.text, self.search_history.clone()))
+        let form = Form::new(t!("Hledat soubory", "Find file"))
             .row(|r| {
-                r.check("case", "Rozlišovat &velikost", check(d.case_sensitive))
-                    .check("words", "&Celá slova", check(d.whole_words))
-                    .check("regex", "&Regulární výraz", check(d.regex))
+                r.label_w(t!("&Maska souborů:", "File &masks:"), W).input("masks", &d.masks, self.mask_history.clone())
+            })
+            .row(|r| {
+                r.label_w(t!("Obsahující &text:", "Containing &text:"), W).input(
+                    "text",
+                    &d.text,
+                    self.search_history.clone(),
+                )
+            })
+            .row(|r| {
+                r.check("case", t!("Rozlišovat &velikost", "Cas&e sensitive"), check(d.case_sensitive))
+                    .check("words", t!("&Celá slova", "&Whole words"), check(d.whole_words))
+                    .check("regex", t!("&Regulární výraz", "&Regular expression"), check(d.regex))
                     .check("hex", "He&x", check(d.hex))
             })
-            .text("Kódování textu:")
-            .radios(0, &["&Automaticky", "Vš&echna", "&UTF-8", "&Windows-1250", "UTF-1&6 LE"], d.encoding)
+            .text(t!("Kódování textu:", "Text encoding:"))
+            .radios(
+                0,
+                t!(
+                    &["&Automaticky", "Vš&echna", "&UTF-8", "&Windows-1250", "UTF-1&6 LE"],
+                    &["&Automatic", "A&ll", "&UTF-8", "Windows-125&0", "UTF-1&6 LE"]
+                ),
+                d.encoding,
+            )
             .separator()
-            .row(|r| r.label_w("&Kde hledat:", W).input("root", &root, self.root_history.clone()))
+            .row(|r| r.label_w(t!("&Kde hledat:", "Search &in:"), W).input("root", &root, self.root_history.clone()))
             .row(|r| {
-                r.check("recursive", "Včetně &podadresářů", check(d.recursive))
-                    .check("gitignore", "Podle .&gitignore", check(d.gitignore))
-                    .check("hidden", "&Skryté soubory", check(d.hidden))
+                r.check("recursive", t!("Včetně &podadresářů", "Include su&bfolders"), check(d.recursive))
+                    .check("gitignore", t!("Podle .&gitignore", "By .&gitignore"), check(d.gitignore))
+                    .check("hidden", t!("&Skryté soubory", "&Hidden files"), check(d.hidden))
             })
             .row(|r| {
-                r.check("follow", "&Následovat odkazy", check(d.follow)).check(
+                r.check("follow", t!("&Následovat odkazy", "Follow lin&ks"), check(d.follow)).check(
                     "dirs",
-                    "Hledat i a&dresáře",
+                    t!("Hledat i a&dresáře", "Find fol&ders too"),
                     check(d.dirs),
                 )
             })
             .separator()
             .row(|r| {
-                r.label_w("Ve&likost od", 13)
+                r.label_w(t!("Ve&likost od", "Si&ze from"), 13)
                     .input_w("min", &d.min_size, Vec::new(), 12)
-                    .label("do")
+                    .label(t!("do", "to"))
                     .input_w("max", &d.max_size, Vec::new(), 12)
                     .label("(10K, 5M, 1G)")
             })
             .row(|r| {
-                r.label_w("Změněno &od", 13)
+                r.label_w(t!("Změněno &od", "Date fr&om"), 13)
                     .input_w("newer", &d.newer, Vec::new(), 12)
-                    .label("do")
+                    .label(t!("do", "to"))
                     .input_w("older", &d.older, Vec::new(), 12)
                     .label("(1.12.2026, 7d)")
             })
             .separator()
-            .buttons(&["&Hledat", "&Zrušit"], 0);
+            .buttons(t!(&["&Hledat", "&Zrušit"], &["&Find", "&Cancel"]), 0);
         self.layers.push(Layer::Form(form, FormPurpose::Find));
     }
 
@@ -198,7 +228,7 @@ impl App {
             Err(message) => {
                 // Back to the dialog, with the reason on top.
                 self.find_form();
-                self.message("Hledat soubory", vec![message]);
+                self.message(t!("Hledat soubory", "Find file"), vec![message]);
             }
         }
     }
@@ -207,14 +237,14 @@ impl App {
         let root =
             if root_text.trim().is_empty() { self.panels[self.active].path.clone() } else { self.resolve(root_text) };
         if !root.is_dir() {
-            return Err(format!("Adresář {} neexistuje", root.display()));
+            return Err(tf!("Adresář {} neexistuje", "Folder {} does not exist", root.display()));
         }
         let min_size = parse_size(&d.min_size)?;
         let max_size = parse_size(&d.max_size)?;
         if let (Some(min), Some(max)) = (min_size, max_size)
             && min > max
         {
-            return Err("Velikost „od“ je větší než „do“".to_string());
+            return Err(t!("Velikost „od“ je větší než „do“", "Size “from” is larger than “to”").to_string());
         }
         let now = SystemTime::now();
         let newer_than = parse_time(&d.newer, false, now)?;
@@ -257,10 +287,11 @@ impl App {
 
     fn start_find(&mut self, d: &FindDefaults, criteria: Criteria, matcher: Option<Matcher>) {
         let masks = if d.masks.is_empty() { "*" } else { d.masks.as_str() };
-        let what = if d.text.is_empty() { masks.to_string() } else { format!("„{}“ v {masks}", d.text) };
+        let what =
+            if d.text.is_empty() { masks.to_string() } else { tf!("„{}“ v {}", "“{}” in {}", d.text, masks) };
         let root = criteria.root.clone();
         let place = panel_ui::display_path(&root, self.home.as_deref());
-        let list = ListDialog::new(&format!("Hledání {what} · {place}"), &BUTTONS);
+        let list = ListDialog::new(&tf!("Hledání {} · {}", "Search {} · {}", what, place), &buttons());
         let query = criteria.content.as_ref().filter(|c| !c.regex).map(|c| c.query.clone());
         let search = Search::start(criteria, matcher);
         let mut view =
@@ -276,7 +307,7 @@ impl App {
         for layer in &mut self.layers {
             let Layer::Find(view) = layer else { continue };
             let hits = view.search.take_hits();
-            let ending = view.search.is_done() && view.list.buttons[STOP] != CLOSE;
+            let ending = view.search.is_done() && view.list.buttons[STOP] != close();
             let due = !view.search.is_done() && view.status_at.elapsed() >= STATUS_EVERY;
             if hits.is_empty() && !ending && !due {
                 continue;
@@ -436,7 +467,7 @@ impl App {
         self.seq[side] += 1;
         self.changed[side] = None;
         self.watcher.watch(side, &root);
-        self.panels[side].set_temporary(root, entries, format!("Nalezeno · {}", view.what));
+        self.panels[side].set_temporary(root, entries, tf!("Nalezeno · {}", "Found · {}", view.what));
     }
 }
 
@@ -463,24 +494,26 @@ fn find_status(view: &mut FindView, home: Option<&std::path::Path>) {
     let first = if !done {
         let current = search.current();
         let place = if current.as_os_str().is_empty() { view.root.clone() } else { current };
-        format!("Hledám v {}", panel_ui::display_path(&place, home))
+        tf!("Hledám v {}", "Searching in {}", panel_ui::display_path(&place, home))
     } else if search.is_cancelled() {
-        format!("Zastaveno po {}.", seconds(search.elapsed()))
+        tf!("Zastaveno po {}.", "Stopped after {}.", seconds(search.elapsed()))
     } else {
-        format!("Hotovo za {}.", seconds(search.elapsed()))
+        tf!("Hotovo za {}.", "Done in {}.", seconds(search.elapsed()))
     };
     let files = usize::try_from(search.files()).unwrap_or(usize::MAX);
-    let mut second = format!("Prohledáno {files} {}", plural(files, "soubor", "soubory", "souborů"));
+    let noun = t!(plural(files, "soubor", "soubory", "souborů"), if files == 1 { "file" } else { "files" });
+    let mut second = tf!("Prohledáno {} {}", "Searched {} {}", files, noun);
     if search.bytes() > 0 {
-        let _ = write!(second, " · přečteno {}", format::size_short(search.bytes()));
+        second.push_str(&tf!(" · přečteno {}", " · read {}", format::size_short(search.bytes())));
     }
-    let _ = write!(second, " · nalezeno {}", view.hits.len());
+    second.push_str(&tf!(" · nalezeno {}", " · found {}", view.hits.len()));
     if search.errors() > 0 {
-        let _ = write!(second, " · nečitelné: {}", search.errors());
+        second.push_str(&tf!(" · nečitelné: {}", " · unreadable: {}", search.errors()));
     }
     view.list.status = vec![first, second];
-    view.list.empty = if done { "Nic nenalezeno".to_string() } else { "Hledám…".to_string() };
-    view.list.buttons[STOP] = if done { CLOSE } else { BUTTONS[STOP] }.to_string();
+    view.list.empty =
+        if done { t!("Nic nenalezeno", "Nothing found") } else { t!("Hledám…", "Searching…") }.to_string();
+    view.list.buttons[STOP] = if done { close() } else { buttons()[STOP] }.to_string();
     view.status_at = Instant::now();
 }
 

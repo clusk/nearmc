@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use nearmc_core::{Entry, MaskSet, Panel};
+use nearmc_core::{Entry, MaskSet, Panel, t, tf};
 use nearmc_ui::dialog::{InputDialog, Menu, MenuItem};
 use serde::Deserialize;
 
@@ -77,6 +77,78 @@ label = "Kontrolní součty vybraných"
 command = "sha256sum %s"
 "#;
 
+/// [`DEFAULT_MENU`] in English.
+pub(super) const DEFAULT_MENU_EN: &str = r#"# nearmc user menu (F2). F4 in the menu opens this file.
+#
+# Every item has a key (key), a label (label) and a command (command), or
+# a submenu (items). A command can also be a list of lines run one by one.
+# An item with masks (masks) shows only when the file under the cursor matches.
+#
+# Macros (file names are filled in quoted):
+#   %f  file under the cursor   %n  its name without extension
+#   %p  its full path           %d  the panel's folder
+#   %s  selected files (else the one under the cursor)
+#   %F %N %P %D %S  the same in the other panel
+#   %{Question:default}  asks and fills in the answer as it is
+#   %%  a percent sign
+
+[[item]]
+key = "g"
+label = "Git"
+
+[[item.items]]
+key = "s"
+label = "Status"
+command = "git status"
+
+[[item.items]]
+key = "l"
+label = "Last 20 changes"
+command = "git log --oneline --graph -20"
+
+[[item.items]]
+key = "d"
+label = "File diff"
+command = "git diff -- %f"
+
+[[item]]
+key = "d"
+label = "Subfolder sizes"
+command = "du -sh -- */ | sort -h"
+
+[[item]]
+key = "c"
+label = "Compare with the file in the other panel"
+command = "diff -u %p %D/%f | less"
+
+[[item]]
+key = "a"
+label = "Pack selected into an archive"
+command = "tar czvf %{Archive name:archive.tar.gz} %s"
+
+[[item]]
+key = "x"
+label = "Unpack archive"
+masks = "*.tar,*.tar.gz,*.tgz,*.tar.xz,*.tar.bz2,*.tar.zst"
+command = "tar xvf %f"
+
+[[item]]
+key = "x"
+label = "Unpack ZIP archive"
+masks = "*.zip"
+command = "unzip %f"
+
+[[item]]
+key = "h"
+label = "Checksums of selected"
+command = "sha256sum %s"
+"#;
+
+/// The default menu in the current language.
+fn default_menu() -> &'static str {
+    t!(DEFAULT_MENU, DEFAULT_MENU_EN)
+}
+
 /// A command: one line or several run one after another.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
@@ -124,7 +196,7 @@ fn parse(text: &str) -> Result<Vec<UserItem>, String> {
     toml::from_str::<MenuFile>(text).map(|file| file.items).map_err(|err| {
         let message = err.message().to_string();
         match err.span().map(|span| text[..span.start.min(text.len())].lines().count().max(1)) {
-            Some(line) => format!("řádek {line}: {message}"),
+            Some(line) => tf!("řádek {}: {}", "line {}: {}", line, message),
             None => message,
         }
     })
@@ -135,7 +207,7 @@ fn load(path: Option<&Path>) -> Result<Vec<UserItem>, String> {
     match path.map(std::fs::read_to_string) {
         Some(Ok(text)) => parse(&text),
         Some(Err(err)) if err.kind() != std::io::ErrorKind::NotFound => Err(err.to_string()),
-        _ => Ok(parse(DEFAULT_MENU).unwrap_or_default()),
+        _ => Ok(parse(default_menu()).unwrap_or_default()),
     }
 }
 
@@ -230,14 +302,20 @@ impl App {
     pub(super) fn user_menu(&mut self) {
         match load(self.user_menu_path().as_deref()) {
             Ok(items) => {
-                let layer = self.user_menu_layer("Uživatelské menu", items, 0);
+                let layer = self.user_menu_layer(t!("Uživatelské menu", "User menu"), items, 0);
                 self.layers.push(layer);
             }
             Err(message) => {
                 let file = self.user_menu_path().map_or_default(|p| p.display().to_string());
-                let layer = self.user_menu_layer("Uživatelské menu", Vec::new(), 0);
+                let title = t!("Uživatelské menu", "User menu");
+                let layer = self.user_menu_layer(title, Vec::new(), 0);
                 self.layers.push(layer);
-                self.message("Uživatelské menu", vec![format!("Chyba v {file}"), message, "F4 soubor otevře.".into()]);
+                let lines = vec![
+                    tf!("Chyba v {}", "Error in {}", file),
+                    message,
+                    t!("F4 soubor otevře.", "F4 opens the file.").into(),
+                ];
+                self.message(title, lines);
             }
         }
     }
@@ -262,7 +340,7 @@ impl App {
             })
             .collect();
         if shown.is_empty() {
-            shown.push(MenuItem::new("(prázdné, F4 upraví)", ""));
+            shown.push(MenuItem::new(t!("(prázdné, F4 upraví)", "(empty, F4 edits)"), ""));
         }
         let mut menu = Menu::new(title, shown).with_selected(selected);
         menu.depth =
@@ -291,7 +369,7 @@ impl App {
     pub(super) fn ask_or_run(&mut self, template: String, answers: Vec<String>) -> Option<Request> {
         let questions = questions(&template);
         if let Some((question, default)) = questions.get(answers.len()) {
-            let dialog = InputDialog::new("Uživatelské menu", question, default);
+            let dialog = InputDialog::new(t!("Uživatelské menu", "User menu"), question, default);
             self.layers.push(Layer::Input(dialog, InputPurpose::UserMenu { template, answers }));
             return None;
         }
@@ -306,16 +384,19 @@ impl App {
     pub(super) fn edit_user_menu(&mut self) -> Option<Request> {
         self.layers.retain(|l| !matches!(l, Layer::Menu(_, MenuPurpose::User { .. })));
         let Some(path) = self.user_menu_path() else {
-            self.message("Uživatelské menu", vec!["Není kam uložit nastavení.".to_string()]);
+            self.message(
+                t!("Uživatelské menu", "User menu"),
+                vec![t!("Není kam uložit nastavení.", "There is nowhere to save the settings.").to_string()],
+            );
             return None;
         };
         if !path.exists() {
             let written = path
                 .parent()
                 .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| std::fs::write(&path, DEFAULT_MENU));
+                .and_then(|()| std::fs::write(&path, default_menu()));
             if let Err(err) = written {
-                self.message("Uživatelské menu", vec![path.display().to_string(), err.to_string()]);
+                self.message(t!("Uživatelské menu", "User menu"), vec![path.display().to_string(), err.to_string()]);
                 return None;
             }
         }

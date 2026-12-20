@@ -8,6 +8,7 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+nearmc-core.workspace = true
 data-encoding = "2.9"
 hmac = "0.13"
 rand = { version = "0.10", features = ["thread_rng"] }

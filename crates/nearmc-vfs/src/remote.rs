@@ -9,7 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use nearmc_core::{Entry, EntryKind};
+use nearmc_core::{Entry, EntryKind, t, tf};
 use nearmc_net::remote::{self as net, Kind, Remote, RemoteEntry};
 
 pub use crate::ops::remote::{delete, transfer};
@@ -60,11 +60,15 @@ pub fn path_of(name: &str, remote: &str) -> PathBuf {
 /// # Errors
 /// Not a remote path, or its connection is not open (any more).
 pub fn connection(path: &Path) -> io::Result<(Arc<Remote>, String)> {
-    let (name, remote) =
-        split(path).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "není to cesta na serveru"))?;
+    let (name, remote) = split(path).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, t!("není to cesta na serveru", "not a server path"))
+    })?;
     match net::get(&name) {
         Some(connection) => Ok((connection, remote)),
-        None => Err(io::Error::new(io::ErrorKind::NotConnected, format!("spojení s {name} není otevřené"))),
+        None => Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            tf!("spojení s {name} není otevřené", "the connection to {name} is not open"),
+        )),
     }
 }
 
@@ -168,10 +172,13 @@ pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
     let (other, to) = connection(to)?;
     let (connection, from) = connection(from)?;
     if other.name() != connection.name() {
-        return Err(io::Error::new(io::ErrorKind::Unsupported, "přejmenovat lze jen v rámci jednoho serveru"));
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            t!("přejmenovat lze jen v rámci jednoho serveru", "can only rename within one server"),
+        ));
     }
     if connection.lstat(&to).is_ok() {
-        return Err(io::Error::new(io::ErrorKind::AlreadyExists, "cíl už existuje"));
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, t!("cíl už existuje", "the target already exists")));
     }
     connection.rename(&from, &to)
 }

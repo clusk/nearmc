@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use nearmc_core::view::DEFAULT_VIEW;
-use nearmc_core::{SortMode, ViewSpec};
+use nearmc_core::{LanguageSetting, SortMode, ViewSpec};
 use nearmc_ui::{Highlight, IconSet, LineStyle, PaletteKind};
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -67,6 +67,8 @@ pub struct Association {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// `auto` (from `LANG`), `cs` or `en`.
+    pub language: LanguageSetting,
     pub style: LineStyle,
     pub palette: PaletteKind,
     /// Icons in front of names: `off`, `simple` (any font) or `nerd`
@@ -88,6 +90,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            language: LanguageSetting::default(),
             style: LineStyle::default(),
             palette: PaletteKind::default(),
             icons: IconSet::Off,

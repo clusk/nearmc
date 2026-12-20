@@ -6,6 +6,7 @@ use crate::encoding::SingleByte;
 pub static WINDOWS_1250: SingleByte = SingleByte {
     name: "Windows-1250",
     description: "středoevropské",
+    description_en: "Central European",
     high: [
         '\u{20ac}', '\u{fffd}', '\u{201a}', '\u{fffd}', '\u{201e}', '\u{2026}', '\u{2020}', '\u{2021}', '\u{fffd}',
         '\u{2030}', '\u{160}', '\u{2039}', '\u{15a}', '\u{164}', '\u{17d}', '\u{179}', '\u{fffd}', '\u{2018}',
@@ -27,6 +28,7 @@ pub static WINDOWS_1250: SingleByte = SingleByte {
 pub static ISO_8859_2: SingleByte = SingleByte {
     name: "ISO-8859-2",
     description: "Latin 2",
+    description_en: "Latin 2",
     high: [
         '\u{80}', '\u{81}', '\u{82}', '\u{83}', '\u{84}', '\u{85}', '\u{86}', '\u{87}', '\u{88}', '\u{89}', '\u{8a}',
         '\u{8b}', '\u{8c}', '\u{8d}', '\u{8e}', '\u{8f}', '\u{90}', '\u{91}', '\u{92}', '\u{93}', '\u{94}', '\u{95}',
@@ -47,6 +49,7 @@ pub static ISO_8859_2: SingleByte = SingleByte {
 pub static CP852: SingleByte = SingleByte {
     name: "CP852",
     description: "DOS Latin 2",
+    description_en: "DOS Latin 2",
     high: [
         '\u{c7}', '\u{fc}', '\u{e9}', '\u{e2}', '\u{e4}', '\u{16f}', '\u{107}', '\u{e7}', '\u{142}', '\u{eb}',
         '\u{150}', '\u{151}', '\u{ee}', '\u{179}', '\u{c4}', '\u{106}', '\u{c9}', '\u{139}', '\u{13a}', '\u{f4}',
@@ -68,6 +71,7 @@ pub static CP852: SingleByte = SingleByte {
 pub static WINDOWS_1252: SingleByte = SingleByte {
     name: "Windows-1252",
     description: "západoevropské",
+    description_en: "Western European",
     high: [
         '\u{20ac}', '\u{fffd}', '\u{201a}', '\u{192}', '\u{201e}', '\u{2026}', '\u{2020}', '\u{2021}', '\u{2c6}',
         '\u{2030}', '\u{160}', '\u{2039}', '\u{152}', '\u{fffd}', '\u{17d}', '\u{fffd}', '\u{fffd}', '\u{2018}',
@@ -88,6 +92,7 @@ pub static WINDOWS_1252: SingleByte = SingleByte {
 pub static ISO_8859_1: SingleByte = SingleByte {
     name: "ISO-8859-1",
     description: "Latin 1",
+    description_en: "Latin 1",
     high: [
         '\u{80}', '\u{81}', '\u{82}', '\u{83}', '\u{84}', '\u{85}', '\u{86}', '\u{87}', '\u{88}', '\u{89}', '\u{8a}',
         '\u{8b}', '\u{8c}', '\u{8d}', '\u{8e}', '\u{8f}', '\u{90}', '\u{91}', '\u{92}', '\u{93}', '\u{94}', '\u{95}',
@@ -107,6 +112,7 @@ pub static ISO_8859_1: SingleByte = SingleByte {
 pub static ISO_8859_15: SingleByte = SingleByte {
     name: "ISO-8859-15",
     description: "Latin 9",
+    description_en: "Latin 9",
     high: [
         '\u{80}', '\u{81}', '\u{82}', '\u{83}', '\u{84}', '\u{85}', '\u{86}', '\u{87}', '\u{88}', '\u{89}', '\u{8a}',
         '\u{8b}', '\u{8c}', '\u{8d}', '\u{8e}', '\u{8f}', '\u{90}', '\u{91}', '\u{92}', '\u{93}', '\u{94}', '\u{95}',
@@ -126,6 +132,7 @@ pub static ISO_8859_15: SingleByte = SingleByte {
 pub static WINDOWS_1251: SingleByte = SingleByte {
     name: "Windows-1251",
     description: "cyrilice",
+    description_en: "Cyrillic",
     high: [
         '\u{402}', '\u{403}', '\u{201a}', '\u{453}', '\u{201e}', '\u{2026}', '\u{2020}', '\u{2021}', '\u{20ac}',
         '\u{2030}', '\u{409}', '\u{2039}', '\u{40a}', '\u{40c}', '\u{40b}', '\u{40f}', '\u{452}', '\u{2018}',
@@ -147,6 +154,7 @@ pub static WINDOWS_1251: SingleByte = SingleByte {
 pub static KOI8_R: SingleByte = SingleByte {
     name: "KOI8-R",
     description: "cyrilice",
+    description_en: "Cyrillic",
     high: [
         '\u{2500}', '\u{2502}', '\u{250c}', '\u{2510}', '\u{2514}', '\u{2518}', '\u{251c}', '\u{2524}', '\u{252c}',
         '\u{2534}', '\u{253c}', '\u{2580}', '\u{2584}', '\u{2588}', '\u{258c}', '\u{2590}', '\u{2591}', '\u{2592}',
@@ -168,6 +176,7 @@ pub static KOI8_R: SingleByte = SingleByte {
 pub static CP866: SingleByte = SingleByte {
     name: "CP866",
     description: "DOS cyrilice",
+    description_en: "DOS Cyrillic",
     high: [
         '\u{410}', '\u{411}', '\u{412}', '\u{413}', '\u{414}', '\u{415}', '\u{416}', '\u{417}', '\u{418}', '\u{419}',
         '\u{41a}', '\u{41b}', '\u{41c}', '\u{41d}', '\u{41e}', '\u{41f}', '\u{420}', '\u{421}', '\u{422}', '\u{423}',
@@ -189,6 +198,7 @@ pub static CP866: SingleByte = SingleByte {
 pub static CP437: SingleByte = SingleByte {
     name: "CP437",
     description: "DOS US",
+    description_en: "DOS US",
     high: [
         '\u{c7}', '\u{fc}', '\u{e9}', '\u{e2}', '\u{e4}', '\u{e0}', '\u{e5}', '\u{e7}', '\u{ea}', '\u{eb}', '\u{e8}',
         '\u{ef}', '\u{ee}', '\u{ec}', '\u{c4}', '\u{c5}', '\u{c9}', '\u{e6}', '\u{c6}', '\u{f4}', '\u{f6}', '\u{f2}',

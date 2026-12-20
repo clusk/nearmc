@@ -17,7 +17,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use nearmc_core::{Entry, EntryKind};
+use nearmc_core::{Entry, EntryKind, t, tf};
 
 use crate::ops::{
     Answer, Cancelled, Conflict, Control, Ctx, Existing, Report, Resolution, Stop, Ui, describe, step, unique_name,
@@ -210,7 +210,9 @@ impl Index {
     /// # Errors
     /// When there is no such directory in the archive.
     pub fn list(&self, inner: &Path) -> io::Result<Vec<Entry>> {
-        let dir = self.resolve(inner).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "v archivu není"))?;
+        let dir = self
+            .resolve(inner)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, t!("v archivu není", "not in the archive")))?;
         let children = self.children.get(&dir).ok_or_else(|| io::Error::from(io::ErrorKind::NotADirectory))?;
         Ok(children.iter().map(|&i| self.entry(&self.members[i])).collect())
     }
@@ -281,7 +283,7 @@ fn clean(path: &Path) -> Option<PathBuf> {
 // ---- reading -----------------------------------------------------------------
 
 fn bad(err: impl std::fmt::Display) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, format!("poškozený archiv: {err}"))
+    io::Error::new(io::ErrorKind::InvalidData, tf!("poškozený archiv: {err}", "corrupt archive: {err}"))
 }
 
 fn open_zip(path: &Path) -> io::Result<zip::ZipArchive<BufReader<File>>> {
@@ -397,7 +399,8 @@ pub fn index(archive: &Path) -> io::Result<Arc<Index>> {
         }
     }
     let name = archive.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
-    let format = format_of(&name).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "není to archiv"))?;
+    let format = format_of(&name)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, t!("není to archiv", "not an archive")))?;
     let members = match format {
         Format::Zip => read_zip(archive)?,
         Format::Tar(compression) => read_tar(archive, compression)?,
@@ -429,17 +432,22 @@ pub fn extract(sources: &[PathBuf], target: &Path, existing: Existing, control: 
     let mut ctx = Ctx::new(control, ui);
     let Some((archive, first)) = sources.first().and_then(|s| split(s)) else {
         if let Some(source) = sources.first() {
-            ctx.fail(source, "není v archivu");
+            ctx.fail(source, t!("není v archivu", "not in the archive"));
         }
         return ctx.into_report(0);
     };
     let base = first.parent().map_or_default(Path::to_path_buf);
     let selected: Vec<PathBuf> =
         sources.iter().filter_map(|s| s.strip_prefix(&archive).ok()).map(Path::to_path_buf).collect();
-    let Ok(index) = ctx.attempt(&archive, "Nelze přečíst archiv", |_| index(&archive)) else {
+    let Ok(index) =
+        ctx.attempt(&archive, t!("Nelze přečíst archiv", "Cannot read the archive"), |_| index(&archive))
+    else {
         return ctx.into_report(0);
     };
-    if ctx.attempt(target, "Nelze vytvořit adresář", |_| fs::create_dir_all(target)).is_err() {
+    if ctx
+        .attempt(target, t!("Nelze vytvořit adresář", "Cannot create folder"), |_| fs::create_dir_all(target))
+        .is_err()
+    {
         return ctx.into_report(0);
     }
     let chosen = index.chosen(&selected);
@@ -470,11 +478,14 @@ struct Unpack<'a, 'c> {
 
 impl Unpack<'_, '_> {
     fn zip(&mut self, index: &Index, chosen: &[usize]) -> Result<(), Cancelled> {
-        let mut zip = match self.ctx.attempt(self.archive, "Nelze otevřít archiv", |_| open_zip(self.archive)) {
-            Ok(zip) => zip,
-            Err(Stop::Cancel) => return Err(Cancelled),
-            Err(_) => return Ok(()),
-        };
+        let mut zip =
+            match self.ctx.attempt(self.archive, t!("Nelze otevřít archiv", "Cannot open the archive"), |_| {
+                open_zip(self.archive)
+            }) {
+                Ok(zip) => zip,
+                Err(Stop::Cancel) => return Err(Cancelled),
+                Err(_) => return Ok(()),
+            };
         for &i in chosen {
             let member = &index.members[i];
             if !self.ctx.proceed() {
@@ -482,7 +493,7 @@ impl Unpack<'_, '_> {
             }
             let source = self.archive.join(&member.path);
             if member.encrypted {
-                self.ctx.fail(&source, "soubor je zašifrovaný");
+                self.ctx.fail(&source, t!("soubor je zašifrovaný", "the file is encrypted"));
                 continue;
             }
             match (member.kind, member.index) {
@@ -520,7 +531,9 @@ impl Unpack<'_, '_> {
             return Ok(());
         }
         let mut archive =
-            match self.ctx.attempt(self.archive, "Nelze otevřít archiv", |_| open_tar(self.archive, compression)) {
+            match self.ctx.attempt(self.archive, t!("Nelze otevřít archiv", "Cannot open the archive"), |_| {
+                open_tar(self.archive, compression)
+            }) {
                 Ok(archive) => archive,
                 Err(Stop::Cancel) => return Err(Cancelled),
                 Err(_) => return Ok(()),
@@ -539,7 +552,7 @@ impl Unpack<'_, '_> {
             let mut entry = match entry {
                 Ok(entry) => entry,
                 Err(err) => {
-                    self.ctx.fail(self.archive, format!("poškozený archiv: {}", describe(&err)));
+                    self.ctx.fail(self.archive, tf!("poškozený archiv: {}", "corrupt archive: {}", describe(&err)));
                     return Ok(());
                 }
             };
@@ -565,13 +578,16 @@ impl Unpack<'_, '_> {
         let mut dest = self.target.join(relative);
         self.ctx.begin(&source, Some(&dest), member.size);
         if !self.safe(&dest) {
-            self.ctx.fail(&source, "cesta vede přes odkaz");
+            self.ctx.fail(&source, t!("cesta vede přes odkaz", "the path goes through a link"));
             self.ctx.finish();
             return Ok(false);
         }
         let written = match member.kind {
             Kind::Dir => {
-                step!(self.ctx.attempt(&dest, "Nelze vytvořit adresář", |_| make_dir(&dest)));
+                step!(
+                    self.ctx
+                        .attempt(&dest, t!("Nelze vytvořit adresář", "Cannot create folder"), |_| make_dir(&dest))
+                );
                 true
             }
             Kind::File => self.file(member, &source, &mut dest, data)?,
@@ -608,7 +624,9 @@ impl Unpack<'_, '_> {
         data: &mut dyn Read,
     ) -> Result<bool, Cancelled> {
         if let Some(parent) = dest.parent() {
-            step!(self.ctx.attempt(parent, "Nelze vytvořit adresář", |_| fs::create_dir_all(parent)));
+            step!(self.ctx.attempt(parent, t!("Nelze vytvořit adresář", "Cannot create folder"), |_| {
+                fs::create_dir_all(parent)
+            }));
         }
         let Some(replace) = self.resolve(member, source, dest)? else { return Ok(false) };
         // A new file directly; a replaced one only once complete.
@@ -617,7 +635,8 @@ impl Unpack<'_, '_> {
         let mut file = match file {
             Ok(file) => file,
             Err(err) => {
-                self.ctx.fail(source, format!("Nelze zapsat {}: {}", dest.display(), describe(&err)));
+                self.ctx
+                    .fail(source, tf!("Nelze zapsat {}: {}", "Cannot write {}: {}", dest.display(), describe(&err)));
                 return Ok(false);
             }
         };
@@ -647,7 +666,7 @@ impl Unpack<'_, '_> {
         let mut buf = vec![0; 256 * 1024];
         loop {
             if !self.ctx.proceed() {
-                return Err(io::Error::new(io::ErrorKind::Interrupted, "přerušeno"));
+                return Err(io::Error::new(io::ErrorKind::Interrupted, t!("přerušeno", "interrupted")));
             }
             let n = match data.read(&mut buf) {
                 Ok(0) => return out.flush(),
@@ -673,7 +692,7 @@ impl Unpack<'_, '_> {
             // A zip link keeps its target as the data.
             let mut text = String::new();
             if data.read_to_string(&mut text).is_err() || text.is_empty() {
-                self.ctx.fail(source, "odkaz bez cíle");
+                self.ctx.fail(source, t!("odkaz bez cíle", "link without a target"));
                 return Ok(false);
             }
             PathBuf::from(text)
@@ -685,12 +704,14 @@ impl Unpack<'_, '_> {
             let _ = fs::remove_file(&*dest);
         }
         if let Some(parent) = dest.parent() {
-            step!(self.ctx.attempt(parent, "Nelze vytvořit adresář", |_| fs::create_dir_all(parent)));
+            step!(self.ctx.attempt(parent, t!("Nelze vytvořit adresář", "Cannot create folder"), |_| {
+                fs::create_dir_all(parent)
+            }));
         }
         match make_symlink(&link, dest) {
             Ok(()) => Ok(true),
             Err(err) => {
-                self.ctx.fail(source, format!("Nelze vytvořit odkaz: {}", describe(&err)));
+                self.ctx.fail(source, tf!("Nelze vytvořit odkaz: {}", "Cannot create link: {}", describe(&err)));
                 Ok(false)
             }
         }
@@ -699,7 +720,10 @@ impl Unpack<'_, '_> {
     fn hard_link(&mut self, member: &Member, source: &Path, dest: &mut PathBuf) -> Result<bool, Cancelled> {
         let original = member.link.as_deref().and_then(clean).and_then(|l| self.done.get(&l).cloned());
         let Some(original) = original else {
-            self.ctx.fail(source, "pevný odkaz na soubor, který se nerozbaloval");
+            self.ctx.fail(
+                source,
+                t!("pevný odkaz na soubor, který se nerozbaloval", "hard link to a file that was not extracted"),
+            );
             return Ok(false);
         };
         if fs::symlink_metadata(&*dest).is_ok() {
@@ -723,7 +747,10 @@ impl Unpack<'_, '_> {
         loop {
             let Ok(meta) = fs::symlink_metadata(&*dest) else { return Ok(Some(false)) };
             if meta.is_dir() {
-                self.ctx.fail(dest, "v cíli je adresář stejného jména");
+                self.ctx.fail(
+                    dest,
+                    t!("v cíli je adresář stejného jména", "a folder with the same name exists in the target"),
+                );
                 return Ok(None);
             }
             let resolution = match self.existing {
@@ -775,7 +802,10 @@ impl Unpack<'_, '_> {
 fn make_dir(dest: &Path) -> io::Result<()> {
     match fs::symlink_metadata(dest) {
         Ok(meta) if meta.is_dir() => Ok(()),
-        Ok(_) => Err(io::Error::new(io::ErrorKind::AlreadyExists, "v cíli je soubor stejného jména")),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            t!("v cíli je soubor stejného jména", "a file with the same name exists in the target"),
+        )),
         Err(_) => fs::create_dir_all(dest),
     }
 }
@@ -800,7 +830,10 @@ fn make_symlink(link: &Path, dest: &Path) -> io::Result<()> {
 
 #[cfg(not(unix))]
 fn make_symlink(_link: &Path, _dest: &Path) -> io::Result<()> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "symbolické odkazy z archivu tu nejde vytvořit"))
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        t!("symbolické odkazy z archivu tu nejde vytvořit", "symbolic links from the archive cannot be created here"),
+    ))
 }
 
 #[cfg(test)]

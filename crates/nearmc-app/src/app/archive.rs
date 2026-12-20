@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use nearmc_core::Entry;
+use nearmc_core::{Entry, t, tf};
 use nearmc_vfs::archive;
 use nearmc_vfs::ops::{self, Existing};
 
@@ -63,10 +63,14 @@ impl App {
             return false;
         }
         self.message_with(
-            "Archiv",
+            t!("Archiv", "Archive"),
             vec![
-                "V archivu nejde nic měnit přímo.".to_string(),
-                "F5 z něj soubory rozbalí, F5 z druhého panelu do něj přidá.".to_string(),
+                t!("V archivu nejde nic měnit přímo.", "An archive cannot be changed directly.").to_string(),
+                t!(
+                    "F5 z něj soubory rozbalí, F5 z druhého panelu do něj přidá.",
+                    "F5 from it unpacks files, F5 from the other panel adds to it."
+                )
+                .to_string(),
             ],
             false,
         );
@@ -76,8 +80,12 @@ impl App {
     /// Enter on an archive in an archive: not yet.
     pub(super) fn nested_archive(&mut self) {
         self.message_with(
-            "Archiv",
-            vec!["Archiv uvnitř archivu zatím otevřít neumím.".to_string(), "Rozbalte ho klávesou F5.".to_string()],
+            t!("Archiv", "Archive"),
+            vec![
+                t!("Archiv uvnitř archivu zatím otevřít neumím.", "An archive inside an archive cannot be opened yet.")
+                    .to_string(),
+                t!("Rozbalte ho klávesou F5.", "Unpack it with F5.").to_string(),
+            ],
             false,
         );
     }
@@ -85,11 +93,17 @@ impl App {
     /// Unpacks `sources` from an archive into the directory `target`.
     pub(super) fn start_extract(&mut self, sources: Vec<PathBuf>, target: &Path, existing: Existing, side: usize) {
         if split(target).is_some() {
-            self.message("Rozbalit", vec!["Do archivu zatím zapisovat neumím.".to_string()]);
+            self.message(
+                t!("Rozbalit", "Unpack"),
+                vec![
+                    t!("Do archivu zatím zapisovat neumím.", "Writing into an archive is not supported yet.")
+                        .to_string(),
+                ],
+            );
             return;
         }
         let target = target.to_path_buf();
-        self.start_job(JobKind::Extract, "Rozbalit", side, None, move |control, ui| {
+        self.start_job(JobKind::Extract, t!("Rozbalit", "Unpack"), side, None, move |control, ui| {
             archive::extract(&sources, &target, existing, control, ui)
         });
     }
@@ -97,7 +111,12 @@ impl App {
     /// Shift+F1: pack the selection into an archive next to it.
     pub(super) fn pack_form(&mut self) {
         let side = self.active;
-        if self.refuse_in_archive(side) || self.refuse_on_server(side, "Balit soubory na serveru zatím neumím.") {
+        if self.refuse_in_archive(side)
+            || self.refuse_on_server(
+                side,
+                t!("Balit soubory na serveru zatím neumím.", "Packing files on a server is not supported yet."),
+            )
+        {
             return;
         }
         let (sources, what) = self.targets();
@@ -106,18 +125,24 @@ impl App {
             [one] => one.file_name(),
             _ => self.panels[side].path.file_name(),
         };
-        let base = base.map_or_else(|| "archiv".to_string(), |b| b.to_string_lossy().into_owned());
+        let base = base.map_or_else(|| t!("archiv", "archive").to_string(), |b| b.to_string_lossy().into_owned());
         let name = format!("{base}{}", self.pack_suffix);
-        let existing = ["&Ptát se", "Př&epsat", "Přeskoči&t", "Přepsat &starší", "Přejme&novat"];
-        let form = Form::new("Zabalit")
-            .text(format!("Zabalit {what} do archivu:"))
+        let existing = t!(
+            ["&Ptát se", "Př&epsat", "Přeskoči&t", "Přepsat &starší", "Přejme&novat"],
+            ["&Ask", "&Overwrite", "S&kip", "Overwrite o&lder", "&Rename"]
+        );
+        let form = Form::new(t!("Zabalit", "Pack"))
+            .text(tf!("Zabalit {} do archivu:", "Pack {} into archive:", what))
             .input("archive", &name, self.archive_history.clone())
-            .text("Formát podle přípony: .zip .tar.gz .tar.xz .tar.zst .tar.bz2 .tar")
+            .text(t!(
+                "Formát podle přípony: .zip .tar.gz .tar.xz .tar.zst .tar.bz2 .tar",
+                "Format by extension: .zip .tar.gz .tar.xz .tar.zst .tar.bz2 .tar"
+            ))
             .separator()
-            .text("Když v archivu už je soubor stejného jména:")
+            .text(t!("Když v archivu už je soubor stejného jména:", "If the archive already has a file of that name:"))
             .radios(0, &existing, self.transfer_defaults.existing.min(existing.len() - 1))
             .separator()
-            .buttons(&["&Zabalit", "&Zrušit"], 0);
+            .buttons(t!(&["&Zabalit", "&Zrušit"], &["&Pack", "&Cancel"]), 0);
         self.layers.push(Layer::Form(form, FormPurpose::Pack { sources, side }));
     }
 
@@ -132,10 +157,18 @@ impl App {
         let name = path.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
         let Some(suffix) = archive::suffix_of(&name) else {
             let lines = vec![
-                format!("Z přípony „{name}“ nepoznám formát archivu."),
-                "Umím .zip, .tar.gz, .tar.xz, .tar.zst, .tar.bz2 a .tar.".to_string(),
+                tf!(
+                    "Z přípony „{}“ nepoznám formát archivu.",
+                    "Unknown archive format for the extension of “{}”.",
+                    name
+                ),
+                t!(
+                    "Umím .zip, .tar.gz, .tar.xz, .tar.zst, .tar.bz2 a .tar.",
+                    "Supported: .zip, .tar.gz, .tar.xz, .tar.zst, .tar.bz2 and .tar."
+                )
+                .to_string(),
             ];
-            self.message("Zabalit", lines);
+            self.message(t!("Zabalit", "Pack"), lines);
             return;
         };
         if split(&path).is_some() {
@@ -149,7 +182,7 @@ impl App {
         let focus = (path.parent() == Some(self.panels[side].path.as_path()))
             .then(|| path.file_name().map(OsStr::to_os_string))
             .flatten();
-        self.start_job(JobKind::Pack, "Zabalit", side, focus, move |control, ui| {
+        self.start_job(JobKind::Pack, t!("Zabalit", "Pack"), side, focus, move |control, ui| {
             archive::pack(&sources, &path, Path::new(""), existing, control, ui)
         });
     }
@@ -163,7 +196,7 @@ impl App {
         existing: Existing,
         side: usize,
     ) {
-        self.start_job(JobKind::Pack, "Přidat do archivu", side, None, move |control, ui| {
+        self.start_job(JobKind::Pack, t!("Přidat do archivu", "Add to archive"), side, None, move |control, ui| {
             archive::pack(&sources, &into, &inner, existing, control, ui)
         });
     }
@@ -179,14 +212,14 @@ impl App {
         let copy = dir.join(name);
         let source = path.clone();
         if super::remote::is_remote(&path) {
-            self.start_job(JobKind::Fetch, "Stáhnout", self.active, None, move |control, ui| {
+            self.start_job(JobKind::Fetch, t!("Stáhnout", "Download"), self.active, None, move |control, ui| {
                 if let Err(err) = fs::create_dir_all(&dir) {
                     return ops::Report { errors: vec![(dir, ops::describe(&err))], ..ops::Report::default() };
                 }
                 nearmc_vfs::remote::transfer(&[source], &dir, true, ops::Mode::Copy, Existing::Overwrite, control, ui)
             });
         } else {
-            self.start_job(JobKind::Peek, "Rozbalit", self.active, None, move |control, ui| {
+            self.start_job(JobKind::Peek, t!("Rozbalit", "Unpack"), self.active, None, move |control, ui| {
                 archive::extract(&[source], &dir, Existing::Overwrite, control, ui)
             });
         }
@@ -200,7 +233,7 @@ impl App {
             return;
         }
         if let Some((_, reason)) = report.errors.first() {
-            self.message("Prohlížeč", vec![shown.display().to_string(), reason.clone()]);
+            self.message(t!("Prohlížeč", "Viewer"), vec![shown.display().to_string(), reason.clone()]);
             return;
         }
         self.open_viewer(&copy);

@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 nearmc-app.workspace = true
+nearmc-core.workspace = true
 
 anyhow.workspace = true
 ratatui.workspace = true

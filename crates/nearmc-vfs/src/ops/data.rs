@@ -6,6 +6,8 @@ use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::Path;
 
+use nearmc_core::t;
+
 use super::{Ctx, meta};
 
 /// Plain reads and writes go in pieces of this size.
@@ -16,7 +18,7 @@ const CHUNK: usize = 4 << 20;
 
 /// The error a cancelled copy ends with.
 pub(crate) fn interrupted() -> io::Error {
-    io::Error::new(io::ErrorKind::Interrupted, "přerušeno")
+    io::Error::new(io::ErrorKind::Interrupted, t!("přerušeno", "interrupted"))
 }
 
 /// Copies `src` into the new file `dst`, which must not exist, and gives it

@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 pub use hooks::ShellKind;
+use nearmc_core::tf;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use scan::{Piece, Scanner};
 
@@ -60,7 +61,11 @@ impl Session {
     /// For shells nearmc cannot hook, and when the shell cannot be started.
     pub fn spawn(program: &Path, cwd: &Path, size: (u16, u16), waker: Option<Waker>) -> Result<Self> {
         let Some(kind) = ShellKind::of(program) else {
-            bail!("{} neumí nearmc sledovat (podporované: bash, zsh)", program.display());
+            bail!(tf!(
+                "{} neumí nearmc sledovat (podporované: bash, zsh)",
+                "nearmc cannot follow {} (supported: bash, zsh)",
+                program.display()
+            ));
         };
         let hooks = tempfile::Builder::new().prefix("nearmc-shell-").tempdir().context("temporary directory")?;
         let hooks::Launch { args, env } = kind.install(hooks.path()).context("start-up files")?;

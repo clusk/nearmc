@@ -77,20 +77,20 @@ impl Column {
 
     /// Column header.
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Name => "Název",
-            Self::Size => "Velikost",
-            Self::Date => "Datum",
-            Self::Time => "Čas",
-            Self::Modified => "Změněno",
-            Self::Created => "Vytvořeno",
-            Self::Accessed => "Přístup",
-            Self::Mode => "Práva",
-            Self::Owner => "Vlastník",
-            Self::Group => "Skupina",
-            Self::Links => "Odk",
-            Self::Extension => "Přípona",
+            Self::Name => crate::t!("Název", "Name"),
+            Self::Size => crate::t!("Velikost", "Size"),
+            Self::Date => crate::t!("Datum", "Date"),
+            Self::Time => crate::t!("Čas", "Time"),
+            Self::Modified => crate::t!("Změněno", "Modified"),
+            Self::Created => crate::t!("Vytvořeno", "Created"),
+            Self::Accessed => crate::t!("Přístup", "Accessed"),
+            Self::Mode => crate::t!("Práva", "Attributes"),
+            Self::Owner => crate::t!("Vlastník", "Owner"),
+            Self::Group => crate::t!("Skupina", "Group"),
+            Self::Links => crate::t!("Odk", "Lnk"),
+            Self::Extension => crate::t!("Přípona", "Ext"),
         }
     }
 
@@ -188,24 +188,24 @@ impl ViewSpec {
         self.columns.len() == 1
     }
 
-    /// FAR's ten default modes, adapted to Unix.
+    /// FAR's ten default modes, adapted to Unix. The names are data (they
+    /// are written to the configuration), so they stay Czech here;
+    /// [`Self::display_name`] shows them in the UI language.
     #[must_use]
     pub fn defaults() -> Vec<Self> {
-        [
-            ("Stručný", "N,N,N", "0,0,0"),
-            ("Střední", "N,N", "0,0"),
-            ("Plný", "N,S,D,T", "0,8,8,5"),
-            ("Široký", "N,S", "0,8"),
-            ("Podrobný", "N,S,DM,A,O,G", "0,8,14,10,8,8"),
-            ("Přípony", "N,X,S,DM", "0,7,8,14"),
-            ("Dlouhé názvy", "N", "0"),
-            ("Vlastníci", "N,S,O,G", "0,8,10,10"),
-            ("Odkazy", "N,S,LN", "0,8,3"),
-            ("Alternativní plný", "N,S,DM", "0,8,14"),
-        ]
-        .into_iter()
-        .map(|(name, columns, widths)| Self::parse(name, columns, widths))
-        .collect()
+        DEFAULT_VIEWS.into_iter().map(|(name, _, columns, widths)| Self::parse(name, columns, widths)).collect()
+    }
+
+    /// The name to show: a default view's untouched Czech name in the UI
+    /// language, any other name as the user wrote it.
+    #[must_use]
+    pub fn display_name(&self) -> &str {
+        if crate::i18n::is_english()
+            && let Some((_, english, _, _)) = DEFAULT_VIEWS.iter().find(|(czech, ..)| *czech == self.name)
+        {
+            return english;
+        }
+        &self.name
     }
 
     /// `N,S,D,T` for menus.
@@ -214,6 +214,21 @@ impl ViewSpec {
         ViewConfig::from(self.clone()).columns
     }
 }
+
+/// The default views: Czech name (stored), English name (shown), columns,
+/// widths.
+const DEFAULT_VIEWS: [(&str, &str, &str, &str); 10] = [
+    ("Stručný", "Brief", "N,N,N", "0,0,0"),
+    ("Střední", "Medium", "N,N", "0,0"),
+    ("Plný", "Full", "N,S,D,T", "0,8,8,5"),
+    ("Široký", "Wide", "N,S", "0,8"),
+    ("Podrobný", "Detailed", "N,S,DM,A,O,G", "0,8,14,10,8,8"),
+    ("Přípony", "Extensions", "N,X,S,DM", "0,7,8,14"),
+    ("Dlouhé názvy", "Long names", "N", "0"),
+    ("Vlastníci", "Owners", "N,S,O,G", "0,8,10,10"),
+    ("Odkazy", "Links", "N,S,LN", "0,8,3"),
+    ("Alternativní plný", "Alternative full", "N,S,DM", "0,8,14"),
+];
 
 /// Index of the default view (full).
 pub const DEFAULT_VIEW: usize = 2;

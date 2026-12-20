@@ -8,6 +8,7 @@ use crate::tables;
 pub struct SingleByte {
     pub name: &'static str,
     pub description: &'static str,
+    pub description_en: &'static str,
     /// Characters of bytes 0x80–0xFF.
     pub high: [char; 128],
 }
@@ -81,11 +82,11 @@ impl Encoding {
     }
 
     #[must_use]
-    pub const fn description(self) -> &'static str {
+    pub fn description(self) -> &'static str {
         match self {
             Self::Utf8 => "Unicode",
-            Self::Utf16Le | Self::Utf16Be => "Unicode, 2 bajty",
-            Self::Single(table) => table.description,
+            Self::Utf16Le | Self::Utf16Be => nearmc_core::t!("Unicode, 2 bajty", "Unicode, 2 bytes"),
+            Self::Single(table) => nearmc_core::t!(table.description, table.description_en),
         }
     }
 

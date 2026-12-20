@@ -7,6 +7,7 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use nearmc_core::{t, tf};
 use nearmc_viewer::encoding::{self, ALL};
 use nearmc_viewer::{Encoding, Needle};
 
@@ -65,7 +66,7 @@ impl Matcher {
     pub fn new(content: &ContentQuery) -> Result<Self, String> {
         let query = &content.query;
         if query.text.is_empty() {
-            return Err("Není co hledat".to_string());
+            return Err(t!("Není co hledat", "Nothing to search for").to_string());
         }
         if content.regex && !query.hex {
             let pattern = if query.whole_words { format!(r"\b(?:{})\b", query.text) } else { query.text.clone() };
@@ -73,7 +74,9 @@ impl Matcher {
                 .case_insensitive(!query.case_sensitive)
                 .multi_line(true)
                 .build()
-                .map_err(|err| format!("Chybný regulární výraz: {}", first_line(&err.to_string())))?;
+                .map_err(|err| {
+                    tf!("Chybný regulární výraz: {}", "Bad regular expression: {}", first_line(&err.to_string()))
+                })?;
             let encoding = match content.encodings {
                 Encodings::One(encoding) => Some(encoding),
                 Encodings::Auto | Encodings::All => None,
@@ -99,7 +102,11 @@ impl Matcher {
             }
         };
         if needles.is_empty() {
-            return Err(format!("Text „{}“ nejde zapsat v žádném kódování", query.text));
+            return Err(tf!(
+                "Text „{}“ nejde zapsat v žádném kódování",
+                "Text “{}” cannot be written in any encoding",
+                query.text
+            ));
         }
         Ok(Self { kind: Kind::Needles { needles, auto } })
     }

@@ -1,5 +1,6 @@
 //! Dialogs, menus and the screen chrome (command line, key bar).
 
+use nearmc_core::{t, tf};
 use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::Rect;
 use ratatui_core::style::Style;
@@ -73,7 +74,7 @@ impl InputDialog {
         let input = Theme::style(c.input_fg, c.input_bg);
         let fresh = Theme::style(c.focus_fg, c.focus_bg);
         let cursor_x = self.field.render(buf, inner.x, inner.y + 1, inner.width, input, fresh);
-        let hint = "Enter potvrdit · Esc zrušit";
+        let hint = t!("Enter potvrdit · Esc zrušit", "Enter confirm · Esc cancel");
         draw::text(
             buf,
             inner.x,
@@ -341,7 +342,7 @@ impl Menu {
         let label_w = every.iter().map(|i| draw::width(&i.label)).max().unwrap_or(0);
         let hint_w = every.iter().map(|i| draw::width(&i.hint)).max().unwrap_or(0);
         let title = match self.query() {
-            Some("") => format!("{} · piš pro hledání", self.title),
+            Some("") => tf!("{} · piš pro hledání", "{} · type to search", self.title),
             Some(query) => format!("{} · {query}▏", self.title),
             None => self.title.clone(),
         };
@@ -409,8 +410,12 @@ pub struct ProgressView {
 impl ProgressView {
     /// Labels of the buttons, with hot keys.
     #[must_use]
-    pub const fn buttons(&self) -> [&'static str; 3] {
-        [if self.paused { "&Pokračovat" } else { "&Pauza" }, "&Na pozadí", "&Zrušit"]
+    pub fn buttons(&self) -> [&'static str; 3] {
+        [
+            if self.paused { t!("&Pokračovat", "&Continue") } else { t!("&Pauza", "&Pause") },
+            t!("&Na pozadí", "&Background"),
+            t!("&Zrušit", "&Cancel"),
+        ]
     }
 
     pub fn render(&self, buf: &mut Buffer, screen: Rect, theme: &Theme) {
@@ -450,7 +455,8 @@ impl ProgressView {
         }
         draw::text(buf, inner.x, y, &draw::center(&self.summary, w), inner.width, style);
         bar(buf, y + 1, self.total);
-        let status = if self.paused { format!("pozastaveno · {}", self.status) } else { self.status.clone() };
+        let status =
+            if self.paused { tf!("pozastaveno · {}", "paused · {}", self.status) } else { self.status.clone() };
         draw::text(buf, inner.x, y + 2, &draw::center(&status, w), inner.width, dim);
         let labels = self.buttons();
         let widths: Vec<u16> =

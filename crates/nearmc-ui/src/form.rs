@@ -5,6 +5,7 @@
 //! Key handling lives in the app (it owns the key type); the form offers
 //! the moves.
 
+use nearmc_core::t;
 use ratatui_core::buffer::Buffer;
 use ratatui_core::layout::Rect;
 use ratatui_core::style::Style;
@@ -450,7 +451,7 @@ impl Form {
             return false;
         }
         let items = history.iter().map(|h| MenuItem::new(h.clone(), "")).collect();
-        self.history = Some(Menu::new("Historie", items).filterable());
+        self.history = Some(Menu::new(t!("Historie", "History"), items).filterable());
         true
     }
 

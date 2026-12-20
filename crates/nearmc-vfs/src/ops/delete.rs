@@ -4,6 +4,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use nearmc_core::t;
+
 use super::transfer::list;
 use super::{Cancelled, Control, Ctx, Report, Stop, TreeSize, Ui, data, misc, step};
 
@@ -47,9 +49,12 @@ pub fn delete(paths: &[PathBuf], mode: DeleteMode, control: &Control, ui: &mut d
 
 fn to_trash(ctx: &mut Ctx<'_>, path: &Path) -> Result<bool, Cancelled> {
     ctx.begin(path, None, 0);
-    let result = ctx.attempt_or(path, "Nelze přesunout do koše", Some("Smazat &trvale"), |_| {
-        trash::delete(path).map_err(io::Error::other)
-    });
+    let result = ctx.attempt_or(
+        path,
+        t!("Nelze přesunout do koše", "Cannot move to trash"),
+        Some(t!("Smazat &trvale", "Delete &permanently")),
+        |_| trash::delete(path).map_err(io::Error::other),
+    );
     match result {
         Ok(()) => {
             ctx.finish();
@@ -71,7 +76,7 @@ fn to_trash(ctx: &mut Ctx<'_>, path: &Path) -> Result<bool, Cancelled> {
 
 /// Deletes one entry and everything in it.
 fn remove(ctx: &mut Ctx<'_>, path: &Path, wipe: bool) -> Result<bool, Cancelled> {
-    let meta = match ctx.attempt(path, "Nelze načíst", |_| fs::symlink_metadata(path)) {
+    let meta = match ctx.attempt(path, t!("Nelze načíst", "Cannot read"), |_| fs::symlink_metadata(path)) {
         Ok(meta) => meta,
         Err(Stop::Cancel) => return Err(Cancelled),
         Err(_) => {
@@ -82,7 +87,7 @@ fn remove(ctx: &mut Ctx<'_>, path: &Path, wipe: bool) -> Result<bool, Cancelled>
     };
     if meta.is_dir() {
         ctx.begin(path, None, 0);
-        let names = match ctx.attempt(path, "Nelze číst adresář", |_| list(path)) {
+        let names = match ctx.attempt(path, t!("Nelze číst adresář", "Cannot read folder"), |_| list(path)) {
             Ok(names) => names,
             Err(Stop::Cancel) => return Err(Cancelled),
             Err(_) => {
@@ -99,7 +104,7 @@ fn remove(ctx: &mut Ctx<'_>, path: &Path, wipe: bool) -> Result<bool, Cancelled>
         }
         ctx.begin(path, None, 0);
         let removed = if complete {
-            ctx.attempt(path, "Nelze smazat adresář", |_| {
+            ctx.attempt(path, t!("Nelze smazat adresář", "Cannot delete folder"), |_| {
                 if wipe { fs::remove_dir(scramble(path)?) } else { fs::remove_dir(path) }
             })
         } else {
@@ -120,26 +125,30 @@ fn remove(ctx: &mut Ctx<'_>, path: &Path, wipe: bool) -> Result<bool, Cancelled>
 }
 
 fn plain(ctx: &mut Ctx<'_>, path: &Path) -> Result<bool, Cancelled> {
-    step!(ctx.attempt(path, "Nelze smazat", |_| remove_file(path)));
+    step!(ctx.attempt(path, t!("Nelze smazat", "Cannot delete"), |_| remove_file(path)));
     Ok(true)
 }
 
 fn wipe_file(ctx: &mut Ctx<'_>, path: &Path, meta: &fs::Metadata) -> Result<bool, Cancelled> {
     // Overwriting a file with more names would destroy those too.
-    let shared = ctx.attempt_or(path, "Nepřepíšu", Some("&Jen smazat"), |_| {
-        if links(path) > 1 {
-            Err(io::Error::other("soubor má další pevné odkazy, přepsání by zničilo i je"))
-        } else {
-            Ok(())
-        }
-    });
+    let shared =
+        ctx.attempt_or(path, t!("Nepřepíšu", "Not overwriting"), Some(t!("&Jen smazat", "&Delete only")), |_| {
+            if links(path) > 1 {
+                Err(io::Error::other(t!(
+                    "soubor má další pevné odkazy, přepsání by zničilo i je",
+                    "the file has other hard links, overwriting would destroy them too"
+                )))
+            } else {
+                Ok(())
+            }
+        });
     match shared {
         Ok(()) => {}
         Err(Stop::Alternative) => return plain(ctx, path),
         Err(Stop::Cancel) => return Err(Cancelled),
         Err(Stop::Skip) => return Ok(false),
     }
-    step!(ctx.attempt(path, "Nelze přepsat", |ctx| {
+    step!(ctx.attempt(path, t!("Nelze přepsat", "Cannot overwrite"), |ctx| {
         ctx.rewind();
         data::zero(ctx, path, meta.len())?;
         remove_file(&scramble(path)?)

@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
 use std::time::SystemTime;
 
+use nearmc_core::{t, tf};
+
 use super::{Compression, Format, Index, Kind, clean, format_of, index, open_tar, open_zip};
 use crate::ops::{
     Answer, Cancelled, Conflict, Control, Ctx, Existing, Report, Resolution, Stop, Ui, describe, unique_name,
@@ -56,18 +58,24 @@ pub fn pack(
     let mut ctx = Ctx::new(control, ui);
     let name = archive.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
     let Some(format) = format_of(&name) else {
-        ctx.fail(archive, "neznámý formát archivu (podle přípony: .zip, .tar.gz, .tar.xz, .tar.zst, .tar.bz2, .tar)");
+        ctx.fail(
+            archive,
+            t!(
+                "neznámý formát archivu (podle přípony: .zip, .tar.gz, .tar.xz, .tar.zst, .tar.bz2, .tar)",
+                "unknown archive format (by extension: .zip, .tar.gz, .tar.xz, .tar.zst, .tar.bz2, .tar)"
+            ),
+        );
         return ctx.into_report(0);
     };
     let Some(dir) = archive.parent() else {
-        ctx.fail(archive, "neplatný název archivu");
+        ctx.fail(archive, t!("neplatný název archivu", "invalid archive name"));
         return ctx.into_report(0);
     };
     let temp = unique_name(&dir.join(format!(".{name}.nearmc-part")));
     let mut pack = Pack { ctx, archive, temp: &temp, failed: HashSet::new() };
     let Ok(mut items) = pack.collect(sources, inner) else { return pack.finish(sources.len(), false) };
     let old = if archive.exists() {
-        match pack.ctx.attempt(archive, "Nelze přečíst archiv", |_| index(archive)) {
+        match pack.ctx.attempt(archive, t!("Nelze přečíst archiv", "Cannot read the archive"), |_| index(archive)) {
             Ok(index) => Some(index),
             Err(_) => return pack.finish(sources.len(), false),
         }
@@ -90,7 +98,7 @@ pub fn pack(
         Ok(file) => pack.install(file),
         Err(err) => {
             if !pack.ctx.cancelled() {
-                pack.ctx.fail(archive, format!("Nelze zapsat archiv: {}", describe(&err)));
+                pack.ctx.fail(archive, tf!("Nelze zapsat archiv: {}", "Cannot write the archive: {}", describe(&err)));
             }
             false
         }
@@ -112,7 +120,7 @@ impl Pack<'_, '_> {
         let mut items = Vec::new();
         for (source, path) in sources.iter().enumerate() {
             let Some(name) = path.file_name() else {
-                self.ctx.fail(path, "neplatný název zdroje");
+                self.ctx.fail(path, t!("neplatný název zdroje", "invalid source name"));
                 self.failed.insert(source);
                 continue;
             };
@@ -129,7 +137,7 @@ impl Pack<'_, '_> {
         if path == self.archive || path == self.temp {
             return Ok(());
         }
-        let meta = match self.ctx.attempt(path, "Nelze přečíst", |_| fs::symlink_metadata(path)) {
+        let meta = match self.ctx.attempt(path, t!("Nelze přečíst", "Cannot read"), |_| fs::symlink_metadata(path)) {
             Ok(meta) => meta,
             Err(Stop::Cancel) => return Err(Cancelled),
             Err(_) => {
@@ -139,7 +147,10 @@ impl Pack<'_, '_> {
         };
         let kind = meta.file_type();
         if !(kind.is_file() || kind.is_dir() || kind.is_symlink()) {
-            self.ctx.fail(path, "zvláštní soubor (roura, zařízení) se nebalí");
+            self.ctx.fail(
+                path,
+                t!("zvláštní soubor (roura, zařízení) se nebalí", "special files (pipes, devices) are not packed"),
+            );
             self.failed.insert(source);
             return Ok(());
         }
@@ -147,14 +158,15 @@ impl Pack<'_, '_> {
         let is_dir = kind.is_dir();
         items.push(Item { path: path.to_path_buf(), member: member.to_path_buf(), meta, link, source });
         if is_dir {
-            let names = match self.ctx.attempt(path, "Nelze přečíst adresář", |_| sorted(path)) {
-                Ok(names) => names,
-                Err(Stop::Cancel) => return Err(Cancelled),
-                Err(_) => {
-                    self.failed.insert(source);
-                    return Ok(());
-                }
-            };
+            let names =
+                match self.ctx.attempt(path, t!("Nelze přečíst adresář", "Cannot read folder"), |_| sorted(path)) {
+                    Ok(names) => names,
+                    Err(Stop::Cancel) => return Err(Cancelled),
+                    Err(_) => {
+                        self.failed.insert(source);
+                        return Ok(());
+                    }
+                };
             for name in names {
                 self.walk(&path.join(&name), &member.join(&name), source, items)?;
             }
@@ -193,7 +205,13 @@ impl Pack<'_, '_> {
                 continue;
             }
             if member.kind == Kind::Dir || item.is_dir() {
-                self.ctx.fail(&item.path, "v archivu je pod tímto jménem jiný druh položky");
+                self.ctx.fail(
+                    &item.path,
+                    t!(
+                        "v archivu je pod tímto jménem jiný druh položky",
+                        "the archive already has a different kind of item under this name"
+                    ),
+                );
                 self.failed.insert(item.source);
                 skipped.push(item.path);
                 continue;
@@ -349,7 +367,7 @@ impl Pack<'_, '_> {
 
     /// Opens a file to pack; `None` when the user skipped it.
     fn open(&mut self, item: &Item) -> io::Result<Option<File>> {
-        match self.ctx.attempt(&item.path, "Nelze otevřít", |_| File::open(&item.path)) {
+        match self.ctx.attempt(&item.path, t!("Nelze otevřít", "Cannot open"), |_| File::open(&item.path)) {
             Ok(file) => Ok(Some(file)),
             Err(Stop::Cancel) => Err(cancelled()),
             Err(_) => {
@@ -376,7 +394,8 @@ impl Pack<'_, '_> {
         match result {
             Ok(()) => true,
             Err(err) => {
-                self.ctx.fail(self.archive, format!("Nelze uložit archiv: {}", describe(&err)));
+                self.ctx
+                    .fail(self.archive, tf!("Nelze uložit archiv: {}", "Cannot save the archive: {}", describe(&err)));
                 false
             }
         }
@@ -393,7 +412,7 @@ impl Pack<'_, '_> {
 
 fn cancelled() -> io::Error {
     // Not `Interrupted`: `io::copy` would just try again.
-    io::Error::other("přerušeno")
+    io::Error::other(t!("přerušeno", "interrupted"))
 }
 
 /// Names in a directory, sorted.
@@ -529,7 +548,9 @@ impl Sink {
             Self::Bzip2(encoder) => encoder.finish()?,
             Self::Zstd(writer, worker) => {
                 drop(writer);
-                return worker.join().unwrap_or_else(|_| Err(io::Error::other("kompresor zstd selhal")));
+                return worker.join().unwrap_or_else(|_| {
+                    Err(io::Error::other(t!("kompresor zstd selhal", "the zstd compressor failed")))
+                });
             }
         };
         out.into_inner().map_err(io::IntoInnerError::into_error)

@@ -134,7 +134,8 @@ stylu lynx: `→` vstoupí do adresáře, `←` vrátí o úroveň výš.
 
 **Vzhled**
 - 5 stylů čar: moderní, minimalistický, tučný, okrajový a FAR klasik.
-  Ke každému 3 palety: tmavá, FAR modrá a světlá. Vše se přepíná v `F9`.
+  Ke každému 5 palet: tmavá, FAR modrá, světlá, MC a Dracula. Vše se přepíná v `F9`
+  a ukládá hned.
 - Barvy souborů podle masek, nastavitelné v configu.
 - Ikony ve dvou sadách. *Jednoduché* jsou běžné znaky, které umí každé písmo.
   *Nerd Font* potřebují písmo Nerd Font v terminálu.
@@ -221,6 +222,7 @@ Nastavení se ukládá do `~/.config/nearmc/config.toml`. Je v něm vše, co jde
 změnit v `F9`, a navíc:
 
 ```toml
+language = "auto"                     # auto (podle LANG) | cs | en
 icons = "simple"                      # off | simple | nerd
 favorites = ["/home/uzivatel/projekty", "/mnt/c/Users"]
 

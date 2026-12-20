@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use nearmc_core::format::{self, plural};
 use nearmc_core::sort::natural_cmp;
-use nearmc_core::{Entry, EntryKind};
+use nearmc_core::{Entry, EntryKind, t, tf};
 use nearmc_ui::panel::{self as panel_ui, Geometry};
 use nearmc_ui::{Buffer, Rect, Theme, draw};
 use nearmc_vfs::fsinfo::{self, DiskInfo, MemoryInfo};
@@ -384,13 +384,17 @@ impl App {
         let in_archive = archive::split(&panel_path).is_some();
         let on_server = super::remote::is_remote(&panel_path);
         view.content = match (&entry, &key) {
-            (Some(entry), Some(_)) if in_archive && !entry.is_dir_like() => {
-                Content::Note(vec!["Soubor v archivu".to_string(), "F3 jej rozbalí a zobrazí".to_string()])
+            (Some(entry), Some(_)) if in_archive && !entry.is_dir_like() => Content::Note(vec![
+                t!("Soubor v archivu", "A file in an archive").to_string(),
+                t!("F3 jej rozbalí a zobrazí", "F3 unpacks and shows it").to_string(),
+            ]),
+            (Some(entry), Some(_)) if on_server && !entry.is_dir_like() => Content::Note(vec![
+                t!("Soubor na serveru", "A file on a server").to_string(),
+                t!("F3 jej stáhne a zobrazí", "F3 downloads and shows it").to_string(),
+            ]),
+            (Some(_), Some(_)) if on_server => {
+                Content::Note(vec![t!("Adresář na serveru", "A folder on a server").to_string()])
             }
-            (Some(entry), Some(_)) if on_server && !entry.is_dir_like() => {
-                Content::Note(vec!["Soubor na serveru".to_string(), "F3 jej stáhne a zobrazí".to_string()])
-            }
-            (Some(_), Some(_)) if on_server => Content::Note(vec!["Adresář na serveru".to_string()]),
             (Some(entry), Some((path, ..))) => match entry.kind {
                 EntryKind::Dir | EntryKind::Symlink { to_dir: true, .. } => {
                     let control = Arc::new(Control::default());
@@ -406,15 +410,17 @@ impl App {
                 }
                 EntryKind::File | EntryKind::Symlink { to_dir: false, broken: false } => match Viewer::open(path) {
                     Ok(viewer) => Content::File(Box::new(viewer)),
-                    Err(err) => Content::Note(vec!["Nelze otevřít:".to_string(), ops::describe(&err)]),
+                    Err(err) => {
+                        Content::Note(vec![t!("Nelze otevřít:", "Cannot open:").to_string(), ops::describe(&err)])
+                    }
                 },
                 EntryKind::Symlink { broken: true, .. } => Content::Note(vec![
-                    "Nefunkční odkaz na".to_string(),
+                    t!("Nefunkční odkaz na", "Broken link to").to_string(),
                     entry.link_target.as_ref().map_or_else(String::new, |t| t.to_string_lossy().into_owned()),
                 ]),
-                EntryKind::Fifo => Content::Note(vec!["Pojmenovaná roura".to_string()]),
+                EntryKind::Fifo => Content::Note(vec![t!("Pojmenovaná roura", "Named pipe").to_string()]),
                 EntryKind::Socket => Content::Note(vec!["Socket".to_string()]),
-                EntryKind::Device => Content::Note(vec!["Zařízení".to_string()]),
+                EntryKind::Device => Content::Note(vec![t!("Zařízení", "Device").to_string()]),
                 EntryKind::Parent | EntryKind::Other => Content::Nothing,
             },
             _ => Content::Nothing,
@@ -577,7 +583,8 @@ impl App {
             Side::Files => return false,
             Side::QuickView(view) => {
                 let name = view.key.as_ref().and_then(|(p, ..)| p.file_name()).map(|n| n.to_string_lossy());
-                let title = name.map_or_else(|| "Náhled".to_string(), |n| format!("Náhled: {n}"));
+                let title =
+                    name.map_or_else(|| t!("Náhled", "Quick view").to_string(), |n| tf!("Náhled: {}", "View: {}", n));
                 let inner = panel_ui::frame(buf, area, &title, "", active, theme);
                 match &mut view.content {
                     Content::File(viewer) => {
@@ -593,18 +600,18 @@ impl App {
                     }
                     Content::Dir { path, size, .. } => {
                         let mut lines = vec![
-                            InfoLine::Heading("Složka"),
+                            InfoLine::Heading(t!("Složka", "Folder")),
                             InfoLine::Text(panel_ui::display_path(path, home.as_deref())),
                         ];
                         match size {
                             Some(total) => {
                                 let dirs = total.dirs.saturating_sub(1);
-                                lines.push(InfoLine::Pair("Složek", format::size_grouped(dirs)));
-                                lines.push(InfoLine::Pair("Souborů", format::size_grouped(total.files)));
-                                lines.push(InfoLine::Pair("Velikost", human(total.bytes)));
+                                lines.push(InfoLine::Pair(t!("Složek", "Folders"), format::size_grouped(dirs)));
+                                lines.push(InfoLine::Pair(t!("Souborů", "Files"), format::size_grouped(total.files)));
+                                lines.push(InfoLine::Pair(t!("Velikost", "Size"), human(total.bytes)));
                                 lines.push(InfoLine::Pair("", format!("{} B", format::size_grouped(total.bytes))));
                             }
-                            None => lines.push(InfoLine::Text("Počítám…".to_string())),
+                            None => lines.push(InfoLine::Text(t!("Počítám…", "Counting…").to_string())),
                         }
                         info_lines(buf, inner, &lines, theme);
                     }
@@ -617,12 +624,12 @@ impl App {
             }
             Side::Info(info) => {
                 let lines = self::info(info, source, &self.user_host, home.as_deref());
-                let inner = panel_ui::frame(buf, area, "Informace", "", active, theme);
+                let inner = panel_ui::frame(buf, area, t!("Informace", "Information"), "", active, theme);
                 info_lines(buf, inner, &lines, theme);
             }
             Side::Tree(tree) => {
                 let status = panel_ui::display_path(&tree.cursor, home.as_deref());
-                let inner = panel_ui::frame(buf, area, "Strom", &status, active, theme);
+                let inner = panel_ui::frame(buf, area, t!("Strom", "Tree"), &status, active, theme);
                 draw_tree(buf, inner, tree, active, theme);
             }
         }
@@ -632,51 +639,53 @@ impl App {
 }
 
 fn info(info: &Info, panel: &nearmc_core::Panel, user_host: &str, home: Option<&Path>) -> Vec<InfoLine> {
-    let mut lines = vec![InfoLine::Heading("Počítač"), InfoLine::Pair("Uživatel", user_host.to_string())];
+    let mut lines = vec![
+        InfoLine::Heading(t!("Počítač", "Computer")),
+        InfoLine::Pair(t!("Uživatel", "User"), user_host.to_string()),
+    ];
+    let (total, free) = (t!("Celkem", "Total"), t!("Volno", "Free"));
     if let Some(disk) = &info.disk {
         lines.push(InfoLine::Heading("Disk"));
         if let Some(mount) = &disk.mount {
-            lines.push(InfoLine::Pair("Připojeno", mount.to_string_lossy().into_owned()));
+            lines.push(InfoLine::Pair(t!("Připojeno", "Mounted"), mount.to_string_lossy().into_owned()));
         }
         if let Some(source) = &disk.source {
-            lines.push(InfoLine::Pair("Zařízení", source.clone()));
+            lines.push(InfoLine::Pair(t!("Zařízení", "Device"), source.clone()));
         }
         if let Some(fs_type) = &disk.fs_type {
-            lines.push(InfoLine::Pair("Systém souborů", fs_type.clone()));
+            lines.push(InfoLine::Pair(t!("Systém souborů", "File system"), fs_type.clone()));
         }
-        lines.push(InfoLine::Pair("Celkem", human(disk.total)));
+        lines.push(InfoLine::Pair(total, human(disk.total)));
         lines.push(InfoLine::Pair(
-            "Volno",
+            free,
             format!("{} ({} %)", human(disk.available), percent(disk.available, disk.total)),
         ));
     }
     if let Some(memory) = &info.memory {
-        lines.push(InfoLine::Heading("Paměť"));
-        lines.push(InfoLine::Pair("Celkem", human(memory.total)));
+        lines.push(InfoLine::Heading(t!("Paměť", "Memory")));
+        lines.push(InfoLine::Pair(total, human(memory.total)));
         lines.push(InfoLine::Pair(
-            "Volno",
+            free,
             format!("{} ({} %)", human(memory.available), percent(memory.available, memory.total)),
         ));
         if memory.swap_total > 0 {
             lines.push(InfoLine::Pair(
-                "Swap volno",
-                format!("{} z {}", human(memory.swap_free), human(memory.swap_total)),
+                t!("Swap volno", "Swap free"),
+                tf!("{} z {}", "{} of {}", human(memory.swap_free), human(memory.swap_total)),
             ));
         }
     }
-    lines.push(InfoLine::Heading("Složka"));
+    lines.push(InfoLine::Heading(t!("Složka", "Folder")));
     lines.push(InfoLine::Text(panel_ui::display_path(&panel.path, home)));
     let totals = panel.totals();
-    lines.push(InfoLine::Pair("Složek", totals.dirs.to_string()));
-    lines.push(InfoLine::Pair("Souborů", totals.files.to_string()));
-    lines.push(InfoLine::Pair("Velikost souborů", human(totals.bytes)));
+    lines.push(InfoLine::Pair(t!("Složek", "Folders"), totals.dirs.to_string()));
+    lines.push(InfoLine::Pair(t!("Souborů", "Files"), totals.files.to_string()));
+    lines.push(InfoLine::Pair(t!("Velikost souborů", "Size of files"), human(totals.bytes)));
     let selected = panel.selection_totals();
     let count = selected.files + selected.dirs;
     if count > 0 {
-        lines.push(InfoLine::Pair(
-            "Vybráno",
-            format!("{count} {}, {}", plural(count, "položka", "položky", "položek"), human(selected.bytes)),
-        ));
+        let noun = t!(plural(count, "položka", "položky", "položek"), if count == 1 { "item" } else { "items" });
+        lines.push(InfoLine::Pair(t!("Vybráno", "Selected"), format!("{count} {noun}, {}", human(selected.bytes))));
     }
     lines
 }

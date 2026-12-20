@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use nearmc_core::{t, tf};
 use nearmc_ui::dialog::{self, InputDialog, Menu, MenuItem, TextView};
 use nearmc_ui::{Buffer, Check, Form, Rect, Theme};
 use nearmc_vfs::ops;
@@ -21,7 +22,7 @@ impl App {
     pub(super) fn open_viewer(&mut self, path: &Path) {
         match Viewer::open(path) {
             Ok(viewer) => self.layers.push(Layer::Viewer(Box::new(viewer))),
-            Err(err) => self.message("Prohlížeč", vec![path.display().to_string(), ops::describe(&err)]),
+            Err(err) => self.message(t!("Prohlížeč", "Viewer"), vec![path.display().to_string(), ops::describe(&err)]),
         }
     }
 
@@ -50,8 +51,8 @@ impl App {
                 self.layers.pop();
             }
             KeyCode::F(1) if plain => {
-                let lines = help::VIEWER.iter().map(|l| (*l).to_string()).collect();
-                self.layers.push(Layer::Text(TextView::new("Nápověda prohlížeče", lines)));
+                let lines = help::viewer().iter().map(|l| (*l).to_string()).collect();
+                self.layers.push(Layer::Text(TextView::new(t!("Nápověda prohlížeče", "Viewer help"), lines)));
             }
             KeyCode::F(2) if plain => viewer.toggle_wrap(),
             KeyCode::F(4) if plain => viewer.toggle_mode(),
@@ -68,7 +69,7 @@ impl App {
                 match viewer.search_again(backward) {
                     Ok(true) => {}
                     Ok(false) => self.search_form(),
-                    Err(err) => self.message("Hledání", vec![err]),
+                    Err(err) => self.message(t!("Hledání", "Search"), vec![err]),
                 }
             }
             KeyCode::F(8) if plain => self.encoding_menu(),
@@ -100,16 +101,16 @@ impl App {
     fn search_form(&mut self) {
         let query = self.viewer_mut().and_then(|v| v.last_query().cloned()).unwrap_or_default();
         let text = self.search_history.last().cloned().unwrap_or_default();
-        let form = Form::new("Hledat")
-            .text("Hledat:")
+        let form = Form::new(t!("Hledat", "Search"))
+            .text(t!("Hledat:", "Search for:"))
             .input("text", &text, self.search_history.clone())
             .separator()
-            .check("case", "&Rozlišovat velikost písmen", Check::from_bool(query.case_sensitive))
-            .check("words", "&Celá slova", Check::from_bool(query.whole_words))
-            .check("hex", "He&x (bajty jako 48 65 6C)", Check::from_bool(query.hex))
-            .check("backward", "&Pozpátku", Check::from_bool(query.backward))
+            .check("case", t!("&Rozlišovat velikost písmen", "Cas&e sensitive"), Check::from_bool(query.case_sensitive))
+            .check("words", t!("&Celá slova", "&Whole words"), Check::from_bool(query.whole_words))
+            .check("hex", t!("He&x (bajty jako 48 65 6C)", "He&x (bytes like 48 65 6C)"), Check::from_bool(query.hex))
+            .check("backward", t!("&Pozpátku", "&Backwards"), Check::from_bool(query.backward))
             .separator()
-            .buttons(&["&Hledat", "&Zrušit"], 0);
+            .buttons(t!(&["&Hledat", "&Zrušit"], &["&Search", "&Cancel"]), 0);
         self.layers.push(Layer::Form(form, FormPurpose::ViewerSearch));
     }
 
@@ -130,12 +131,16 @@ impl App {
         if let Some(viewer) = self.viewer_mut()
             && let Err(err) = viewer.start_search(query)
         {
-            self.message("Hledání", vec![err]);
+            self.message(t!("Hledání", "Search"), vec![err]);
         }
     }
 
     fn goto_dialog(&mut self) {
-        let dialog = InputDialog::new("Přejít", "Pozice: 50%, 0x1F00, 1F00h nebo bajty", "");
+        let dialog = InputDialog::new(
+            t!("Přejít", "Go to"),
+            t!("Pozice: 50%, 0x1F00, 1F00h nebo bajty", "Position: 50%, 0x1F00, 1F00h or bytes"),
+            "",
+        );
         self.layers.push(Layer::Input(dialog, InputPurpose::ViewerGoto));
     }
 
@@ -143,7 +148,8 @@ impl App {
         let Some(viewer) = self.viewer_mut() else { return };
         match parse_position(text, viewer.len()) {
             Some(pos) => viewer.goto(pos),
-            None => self.message("Přejít", vec![format!("„{}“ není pozice", text.trim())]),
+            None => self
+                .message(t!("Přejít", "Go to"), vec![tf!("„{}“ není pozice", "“{}” is not a position", text.trim())]),
         }
     }
 
@@ -153,12 +159,13 @@ impl App {
         let items = encoding::ALL
             .iter()
             .map(|e| {
-                let mark = if *e == detected { "  (zjištěno)" } else { "" };
+                let mark = if *e == detected { t!("  (zjištěno)", "  (detected)") } else { "" };
                 MenuItem::new(e.name(), format!("{}{mark}", e.description()))
             })
             .collect();
         let selected = encoding::ALL.iter().position(|e| *e == current).unwrap_or(0);
-        self.layers.push(Layer::Menu(Menu::new("Kódování", items).with_selected(selected), MenuPurpose::Encodings));
+        let menu = Menu::new(t!("Kódování", "Encoding"), items).with_selected(selected);
+        self.layers.push(Layer::Menu(menu, MenuPurpose::Encodings));
     }
 
     pub(super) fn on_encoding(&mut self, index: usize) {
@@ -184,7 +191,7 @@ impl App {
         }
         changed |= self.tick_quick_views(now);
         if let Some(text) = not_found {
-            self.message_with("Hledání", vec![format!("„{text}“ nenalezeno")], false);
+            self.message_with(t!("Hledání", "Search"), vec![tf!("„{}“ nenalezeno", "“{}” not found", text)], false);
         }
         changed
     }
@@ -210,18 +217,33 @@ impl App {
         let Layer::Viewer(viewer) = &mut self.layers[index] else { return None };
         let body = Rect::new(area.x, area.y, area.width, area.height.saturating_sub(1));
         viewer_ui::render(buf, body, viewer, theme);
-        let labels = [
-            "Pomoc",
-            if viewer.wraps() { "Nezal." } else { "Zalam." },
-            "Konec",
-            if viewer.mode() == Mode::Hex { "Text" } else { "Hex" },
-            "Pozice",
-            "Uprav",
-            "Hledat",
-            "Kódov.",
-            "",
-            "Konec",
-        ];
+        let labels = if nearmc_core::i18n::is_english() {
+            [
+                "Help",
+                if viewer.wraps() { "Unwrap" } else { "Wrap" },
+                "Quit",
+                if viewer.mode() == Mode::Hex { "Text" } else { "Hex" },
+                "Goto",
+                "Edit",
+                "Search",
+                "Encode",
+                "",
+                "Quit",
+            ]
+        } else {
+            [
+                "Pomoc",
+                if viewer.wraps() { "Nezal." } else { "Zalam." },
+                "Konec",
+                if viewer.mode() == Mode::Hex { "Text" } else { "Hex" },
+                "Pozice",
+                "Uprav",
+                "Hledat",
+                "Kódov.",
+                "",
+                "Konec",
+            ]
+        };
         self.key_bar_y = area.y + area.height - 1;
         self.key_bar = dialog::key_bar(buf, Rect::new(area.x, self.key_bar_y, area.width, 1), &labels, theme);
         Some(index)

@@ -13,7 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use nearmc_app::{App, Config, Key, KeyCode, Mods, Mouse, MouseKind, Options, Request};
+use nearmc_app::{App, Config, Key, KeyCode, Mods, Mouse, MouseKind, Options, Request, State};
+use nearmc_core::{t, tf};
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
@@ -25,12 +26,21 @@ use ratatui::crossterm::{cursor, execute};
 use ratatui::layout::Position;
 
 fn main() -> Result<()> {
+    let config_path = Config::default_path();
+    let language = config_path.as_deref().map_or_default(|p| Config::load(p).language);
+    nearmc_core::i18n::set_language(language.resolve());
     let mut dirs = Vec::new();
     for arg in std::env::args_os().skip(1) {
         match arg.to_str() {
             Some("--keys") => return key_test(),
             Some("-h" | "--help") => {
-                println!("nearmc [levý adresář] [pravý adresář]\n  --keys   ukáže, jaké klávesy terminál posílá");
+                println!(
+                    "{}",
+                    t!(
+                        "nearmc [levý adresář] [pravý adresář]\n  --keys   ukáže, jaké klávesy terminál posílá",
+                        "nearmc [left directory] [right directory]\n  --keys   shows which keys the terminal sends"
+                    )
+                );
                 return Ok(());
             }
             Some("-V" | "--version") => {
@@ -43,12 +53,15 @@ fn main() -> Result<()> {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
     let absolute = |p: PathBuf| if p.is_absolute() { p } else { cwd.join(p) };
     let mut dirs = dirs.into_iter().map(absolute);
+    // The left panel starts where the shell is; the right one where it was
+    // last time, unless given.
+    let state = config_path.as_deref().map_or_default(|p| State::load(&State::path_beside(p)));
     let left = dirs.next().unwrap_or_else(|| cwd.clone());
-    let right = dirs.next().unwrap_or_else(|| left.clone());
+    let right = dirs.next().or_else(|| State::restorable(state.right.as_ref())).unwrap_or_else(|| left.clone());
 
     let mut terminal = ratatui::init();
     let enhanced = setup_terminal();
-    let result = run(&mut terminal, left, right, enhanced);
+    let result = run(&mut terminal, left, right, config_path, enhanced);
     teardown_terminal(enhanced);
     ratatui::restore();
     result
@@ -79,7 +92,13 @@ fn teardown_terminal(enhanced: bool) {
 /// The longest the loop waits for input before polling the app again.
 const LOOP_WAIT: Duration = Duration::from_millis(30);
 
-fn run(terminal: &mut DefaultTerminal, left: PathBuf, right: PathBuf, enhanced: bool) -> Result<()> {
+fn run(
+    terminal: &mut DefaultTerminal,
+    left: PathBuf,
+    right: PathBuf,
+    config_path: Option<PathBuf>,
+    enhanced: bool,
+) -> Result<()> {
     // Background threads flag news; the loop polls often enough to notice.
     let woken = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&woken);
@@ -89,7 +108,7 @@ fn run(terminal: &mut DefaultTerminal, left: PathBuf, right: PathBuf, enhanced: 
     let mut shell = shell::Shell::new(&left, Some(Arc::clone(&waker)));
     #[cfg(not(unix))]
     let mut shell = ();
-    let mut app = App::new(Options { left, right, config_path: Config::default_path(), waker: Some(waker) });
+    let mut app = App::new(Options { left, right, config_path, waker: Some(waker) });
     let mut dirty = true;
     loop {
         #[cfg(unix)]
@@ -170,7 +189,10 @@ fn fulfil(
             #[cfg(unix)]
             if shell.usable(&cwd) {
                 if let Err(error) = shell.prepare(&cwd) {
-                    app.notify("Příkaz se nespustil", error.lines().map(String::from).collect());
+                    app.notify(
+                        t!("Příkaz se nespustil", "The command did not run"),
+                        error.lines().map(String::from).collect(),
+                    );
                     return Ok(true);
                 }
                 let visit = handed_over(terminal, enhanced, || shell.visit(Some(&command)))?;
@@ -265,7 +287,7 @@ fn run_once(command: &str, cwd: &Path) {
     match Command::new(&sh).arg("-c").arg(command).current_dir(cwd).status() {
         Ok(status) if !status.success() => {
             if let Some(code) = status.code() {
-                eprintln!("[návratový kód {code}]");
+                eprintln!("{}", tf!("[návratový kód {code}]", "[exit code {code}]"));
             }
         }
         Ok(_) => {}
@@ -367,8 +389,9 @@ fn key_test() -> Result<()> {
     let mut out = io::stdout();
     write!(
         out,
-        "Kitty keyboard protocol: {}\r\nStiskni klávesy, Esc dvakrát za sebou ukončí.\r\n",
-        if enhanced { "ano" } else { "ne" }
+        "Kitty keyboard protocol: {}\r\n{}\r\n",
+        if enhanced { t!("ano", "yes") } else { t!("ne", "no") },
+        t!("Stiskni klávesy, Esc dvakrát za sebou ukončí.", "Press keys, Esc twice in a row quits.")
     )?;
     out.flush()?;
     let mut last_esc = false;

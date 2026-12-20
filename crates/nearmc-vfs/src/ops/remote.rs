@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
+use nearmc_core::t;
 use nearmc_net::remote::{Kind as NetKind, Remote};
 
 use super::data::interrupted;
@@ -163,7 +164,10 @@ impl Place {
                 }
                 connection.rename(from, to)
             }
-            _ => Err(io::Error::new(io::ErrorKind::Unsupported, "přejmenovat lze jen na jednom místě")),
+            _ => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                t!("přejmenovat lze jen na jednom místě", "can only rename within one location"),
+            )),
         }
     }
 
@@ -171,7 +175,10 @@ impl Place {
     fn rename(&self, to: &Self) -> io::Result<()> {
         match (self, to) {
             (Self::Remote { connection, path: from }, Self::Remote { path: to, .. }) => connection.rename(from, to),
-            _ => Err(io::Error::new(io::ErrorKind::Unsupported, "přejmenovat lze jen na jednom serveru")),
+            _ => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                t!("přejmenovat lze jen na jednom serveru", "can only rename within one server"),
+            )),
         }
     }
 
@@ -189,7 +196,10 @@ impl Place {
             #[cfg(not(unix))]
             Self::Local(_) => {
                 let _ = target;
-                Err(io::Error::new(io::ErrorKind::Unsupported, "symbolický odkaz tu vytvořit neumím"))
+                Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    t!("symbolický odkaz tu vytvořit neumím", "cannot create a symbolic link here"),
+                ))
             }
             Self::Remote { connection, path } => connection.symlink(path, target),
         }
@@ -288,37 +298,43 @@ pub fn transfer(
     ui: &mut dyn Ui,
 ) -> Report {
     let mut ctx = Ctx::new(control, ui);
-    let Ok(target_place) = ctx.attempt(target, "Nelze se připojit", |_| Place::of(target)) else {
+    let Ok(target_place) = ctx.attempt(target, t!("Nelze se připojit", "Cannot connect"), |_| Place::of(target))
+    else {
         return ctx.into_report(0);
     };
     let is_dir = target_place.stat().is_ok_and(|i| i.kind == Kind::Dir);
     let into = into || sources.len() > 1;
-    if into && !is_dir && ctx.attempt(target, "Nelze vytvořit adresář", |_| target_place.mkdir()).is_err() {
+    if into
+        && !is_dir
+        && ctx.attempt(target, t!("Nelze vytvořit adresář", "Cannot create folder"), |_| target_place.mkdir()).is_err()
+    {
         return ctx.into_report(0);
     }
     let into = into || is_dir;
     let mut pending = Vec::new();
     for source in sources {
-        let Ok(place) = ctx.attempt(source, "Nelze se připojit", |_| Place::of(source)) else { continue };
+        let Ok(place) = ctx.attempt(source, t!("Nelze se připojit", "Cannot connect"), |_| Place::of(source)) else {
+            continue;
+        };
         let Some(name) = place.name() else {
-            ctx.fail(source, "neplatný název zdroje");
+            ctx.fail(source, t!("neplatný název zdroje", "invalid source name"));
             continue;
         };
         let dest = if into { target_place.join(&name) } else { target_place.clone() };
         if let (Place::Local(a), Place::Local(b)) = (&place, &dest)
             && a == b
         {
-            ctx.fail(source, "zdroj a cíl jsou totéž");
+            ctx.fail(source, t!("zdroj a cíl jsou totéž", "source and target are the same"));
             continue;
         }
         if place.same_server(&dest) {
             let (Place::Remote { path: from, .. }, Place::Remote { path: to, .. }) = (&place, &dest) else { continue };
             if from == to {
-                ctx.fail(source, "zdroj a cíl jsou totéž");
+                ctx.fail(source, t!("zdroj a cíl jsou totéž", "source and target are the same"));
                 continue;
             }
             if to.starts_with(&format!("{from}/")) {
-                ctx.fail(source, "adresář nelze kopírovat do sebe sama");
+                ctx.fail(source, t!("adresář nelze kopírovat do sebe sama", "cannot copy a folder into itself"));
                 continue;
             }
         }
@@ -355,7 +371,7 @@ pub fn delete(paths: &[PathBuf], control: &Control, ui: &mut dyn Ui) -> Report {
     let mut ctx = Ctx::new(control, ui);
     let mut places = Vec::new();
     for path in paths {
-        if let Ok(place) = ctx.attempt(path, "Nelze se připojit", |_| Place::of(path)) {
+        if let Ok(place) = ctx.attempt(path, t!("Nelze se připojit", "Cannot connect"), |_| Place::of(path)) {
             places.push(place);
         }
     }
@@ -380,19 +396,19 @@ fn remove(ctx: &mut Ctx<'_>, place: &Place) -> Result<bool, Cancelled> {
     }
     let shown = place.shown();
     ctx.begin(&shown, None, 0);
-    let info = step!(ctx.attempt(&shown, "Nelze zjistit", |_| place.lstat()));
+    let info = step!(ctx.attempt(&shown, t!("Nelze zjistit", "Cannot get information"), |_| place.lstat()));
     if info.kind != Kind::Dir {
-        step!(ctx.attempt(&shown, "Nelze smazat", |_| place.remove_file()));
+        step!(ctx.attempt(&shown, t!("Nelze smazat", "Cannot delete"), |_| place.remove_file()));
         ctx.finish();
         return Ok(true);
     }
-    let names = step!(ctx.attempt(&shown, "Nelze číst adresář", |_| place.list()));
+    let names = step!(ctx.attempt(&shown, t!("Nelze číst adresář", "Cannot read folder"), |_| place.list()));
     let mut complete = true;
     for name in names {
         complete &= remove(ctx, &place.join(&name))?;
     }
     if complete {
-        step!(ctx.attempt(&shown, "Nelze smazat adresář", |_| place.remove_dir()));
+        step!(ctx.attempt(&shown, t!("Nelze smazat adresář", "Cannot delete folder"), |_| place.remove_dir()));
     }
     ctx.finish();
     Ok(complete)
@@ -444,14 +460,14 @@ impl Job<'_> {
             return Err(Cancelled);
         }
         let shown = src.shown();
-        let info = step!(self.ctx.attempt(&shown, "Nelze zjistit", |_| src.lstat()));
+        let info = step!(self.ctx.attempt(&shown, t!("Nelze zjistit", "Cannot get information"), |_| src.lstat()));
         match info.kind {
             Kind::Dir => self.put_dir(src, dst, &info),
             Kind::Symlink => self.put_link(src, dst, &info),
             Kind::File => self.put_file(src, dst, &info),
             Kind::Other => {
                 self.ctx.begin(&shown, Some(&dst.shown()), 0);
-                self.ctx.fail(&shown, "zvláštní soubor nejde přenést");
+                self.ctx.fail(&shown, t!("zvláštní soubor nejde přenést", "special files cannot be transferred"));
                 self.ctx.finish();
                 Ok(false)
             }
@@ -461,13 +477,18 @@ impl Job<'_> {
     fn put_dir(&mut self, src: &Place, dst: &Place, info: &Info) -> Result<bool, Cancelled> {
         let (shown, target) = (src.shown(), dst.shown());
         self.ctx.begin(&shown, Some(&target), 0);
-        let created = step!(self.ctx.attempt(&target, "Nelze vytvořit adresář", |_| match dst.lstat() {
-            Ok(existing) if existing.kind == Kind::Dir => Ok(false),
-            Ok(_) => Err(io::Error::new(io::ErrorKind::AlreadyExists, "v cíli je soubor stejného jména")),
-            Err(_) => dst.mkdir().map(|()| true),
+        let created = step!(self.ctx.attempt(&target, t!("Nelze vytvořit adresář", "Cannot create folder"), |_| {
+            match dst.lstat() {
+                Ok(existing) if existing.kind == Kind::Dir => Ok(false),
+                Ok(_) => Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    t!("v cíli je soubor stejného jména", "a file with the same name exists in the target"),
+                )),
+                Err(_) => dst.mkdir().map(|()| true),
+            }
         }));
         self.ctx.finish();
-        let names = step!(self.ctx.attempt(&shown, "Nelze číst adresář", |_| src.list()));
+        let names = step!(self.ctx.attempt(&shown, t!("Nelze číst adresář", "Cannot read folder"), |_| src.list()));
         let mut complete = true;
         for name in names {
             complete &= self.put(&src.join(&name), &dst.join(&name))?;
@@ -476,7 +497,9 @@ impl Job<'_> {
             dst.set_attributes(info);
         }
         if complete && self.mode == Mode::Move {
-            step!(self.ctx.attempt(&shown, "Nelze odstranit zdroj", |_| src.remove_dir()));
+            step!(
+                self.ctx.attempt(&shown, t!("Nelze odstranit zdroj", "Cannot remove the source"), |_| src.remove_dir())
+            );
         }
         Ok(complete)
     }
@@ -490,14 +513,14 @@ impl Job<'_> {
                 Ok(real) => self.put_file(src, dst, &real),
                 Err(_) => {
                     self.ctx.begin(&shown, Some(&target), 0);
-                    self.ctx.fail(&shown, "odkaz nikam nevede");
+                    self.ctx.fail(&shown, t!("odkaz nikam nevede", "the link points nowhere"));
                     self.ctx.finish();
                     Ok(false)
                 }
             };
         }
         self.ctx.begin(&shown, Some(&target), 0);
-        let link = step!(self.ctx.attempt(&shown, "Nelze přečíst odkaz", |_| src.read_link()));
+        let link = step!(self.ctx.attempt(&shown, t!("Nelze přečíst odkaz", "Cannot read link"), |_| src.read_link()));
         let mut dst = dst.clone();
         let write = self.resolve(src, &mut dst, info)?;
         if write == Put::Skip {
@@ -505,7 +528,7 @@ impl Job<'_> {
             return Ok(false);
         }
         let shown_dst = dst.shown();
-        step!(self.ctx.attempt(&shown_dst, "Nelze vytvořit odkaz", |_| {
+        step!(self.ctx.attempt(&shown_dst, t!("Nelze vytvořit odkaz", "Cannot create link"), |_| {
             if write == Put::Replace {
                 dst.remove_file()?;
             }
@@ -513,7 +536,10 @@ impl Job<'_> {
         }));
         self.ctx.finish();
         if self.mode == Mode::Move {
-            step!(self.ctx.attempt(&shown, "Nelze odstranit zdroj", |_| src.remove_file()));
+            step!(
+                self.ctx
+                    .attempt(&shown, t!("Nelze odstranit zdroj", "Cannot remove the source"), |_| src.remove_file())
+            );
         }
         Ok(true)
     }
@@ -529,7 +555,7 @@ impl Job<'_> {
         }
         let shown_dst = dst.shown();
         self.ctx.retarget(&shown_dst);
-        step!(self.ctx.attempt(&shown_dst, "Nelze zkopírovat", |ctx| {
+        step!(self.ctx.attempt(&shown_dst, t!("Nelze zkopírovat", "Cannot copy"), |ctx| {
             ctx.rewind();
             match write {
                 Put::Append => copy(ctx, src, &dst, true),
@@ -547,7 +573,10 @@ impl Job<'_> {
         }));
         self.ctx.finish();
         if self.mode == Mode::Move {
-            step!(self.ctx.attempt(&shown, "Nelze odstranit zdroj", |_| src.remove_file()));
+            step!(
+                self.ctx
+                    .attempt(&shown, t!("Nelze odstranit zdroj", "Cannot remove the source"), |_| src.remove_file())
+            );
         }
         Ok(true)
     }
@@ -557,7 +586,10 @@ impl Job<'_> {
         loop {
             let Ok(dst_info) = dst.lstat() else { return Ok(Put::New) };
             if dst_info.kind == Kind::Dir {
-                self.ctx.fail(&dst.shown(), "v cíli je adresář stejného jména");
+                self.ctx.fail(
+                    &dst.shown(),
+                    t!("v cíli je adresář stejného jména", "a folder with the same name exists in the target"),
+                );
                 return Ok(Put::Skip);
             }
             let can_append = info.kind == Kind::File && dst_info.kind == Kind::File;
