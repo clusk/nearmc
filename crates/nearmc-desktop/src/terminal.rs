@@ -7,7 +7,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::index::{Column, Line, Point, Side};
+use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::{Config, Term, TermMode};
@@ -16,6 +17,29 @@ use nearmc_app::{Buffer, Key, KeyCode, Mods};
 use ratatui_core::style::{Color, Modifier};
 
 use crate::renderer;
+
+/// The background of selected text.
+const SELECTION_BG: Color = Color::Rgb(0x26, 0x4f, 0x78);
+
+/// What a mouse drag selects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionKind {
+    Chars,
+    /// A double click: whole words.
+    Words,
+    /// A triple click: whole lines.
+    Lines,
+}
+
+/// A mouse event for a program that asked for the mouse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseButton {
+    Left,
+    Middle,
+    Right,
+    WheelUp,
+    WheelDown,
+}
 
 /// Lines kept above the screen.
 const SCROLLBACK: usize = 10_000;
@@ -127,6 +151,115 @@ impl Terminal {
         self.term.scroll_display(Scroll::Bottom);
     }
 
+    /// Starts a selection at a screen cell.
+    pub fn select_start(&mut self, col: u16, row: u16, kind: SelectionKind) {
+        let ty = match kind {
+            SelectionKind::Chars => SelectionType::Simple,
+            SelectionKind::Words => SelectionType::Semantic,
+            SelectionKind::Lines => SelectionType::Lines,
+        };
+        let point = self.point(col, row);
+        self.term.selection = Some(Selection::new(ty, point, Side::Left));
+    }
+
+    /// Moves the selection's end to a screen cell.
+    pub fn select_to(&mut self, col: u16, row: u16) {
+        let point = self.point(col, row);
+        if let Some(selection) = self.term.selection.as_mut() {
+            selection.update(point, Side::Right);
+        }
+    }
+
+    pub fn select_clear(&mut self) {
+        self.term.selection = None;
+    }
+
+    /// The selected text, if anything is selected.
+    #[must_use]
+    pub fn selection(&self) -> Option<String> {
+        self.term.selection_to_string().filter(|text| !text.is_empty())
+    }
+
+    /// A screen cell as a grid point (the screen may show history).
+    fn point(&self, col: u16, row: u16) -> Point {
+        let offset = i32::try_from(self.term.grid().display_offset()).unwrap_or(0);
+        let row = i32::from(row.min(self.size.rows.saturating_sub(1)));
+        let col = usize::from(col.min(self.size.cols.saturating_sub(1)));
+        Point::new(Line(row - offset), Column(col))
+    }
+
+    /// The program wants the mouse (mc, htop, vim with `mouse=a`).
+    #[must_use]
+    pub fn wants_mouse(&self) -> bool {
+        self.term.mode().intersects(TermMode::MOUSE_MODE)
+    }
+
+    /// A full-screen program without the mouse (less, man): the wheel
+    /// sends arrow keys, as other terminals do.
+    #[must_use]
+    pub fn wheel_as_arrows(&self) -> bool {
+        self.term.mode().contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL)
+    }
+
+    /// Whether the program wants to hear about moves with a button held.
+    #[must_use]
+    pub fn wants_drags(&self) -> bool {
+        self.term.mode().intersects(TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION)
+    }
+
+    /// A mouse event as the program asked for it (SGR or the old X10
+    /// encoding); `None` when it does not want the mouse.
+    #[must_use]
+    pub fn encode_mouse(
+        &self,
+        button: MouseButton,
+        pressed: bool,
+        moved: bool,
+        col: u16,
+        row: u16,
+        mods: Mods,
+    ) -> Option<Vec<u8>> {
+        let term_mode = *self.term.mode();
+        if !term_mode.intersects(TermMode::MOUSE_MODE) {
+            return None;
+        }
+        let mut code: u8 = match button {
+            MouseButton::Left => 0,
+            MouseButton::Middle => 1,
+            MouseButton::Right => 2,
+            MouseButton::WheelUp => 64,
+            MouseButton::WheelDown => 65,
+        };
+        if moved {
+            code += 32;
+        }
+        code += u8::from(mods.shift) * 4 + u8::from(mods.alt) * 8 + u8::from(mods.ctrl) * 16;
+        let (x, y) = (u32::from(col) + 1, u32::from(row) + 1);
+        if term_mode.contains(TermMode::SGR_MOUSE) {
+            let end = if pressed { 'M' } else { 'm' };
+            return Some(format!("\x1b[<{code};{x};{y}{end}").into_bytes());
+        }
+        // X10: release is button 3; coordinates only up to 223.
+        let code = if pressed { code } else { 3 + (code & !3) };
+        let byte = |v: u32| u8::try_from(32 + v).ok();
+        Some(vec![0x1b, b'[', b'M', 32 + code, byte(x)?, byte(y)?])
+    }
+
+    /// Pasted text: bracketed when the program asked for it, so that a shell
+    /// does not run it line by line.
+    #[must_use]
+    pub fn encode_paste(&self, text: &str) -> Vec<u8> {
+        if self.term.mode().contains(TermMode::BRACKETED_PASTE) {
+            let mut out = b"\x1b[200~".to_vec();
+            // An ESC inside could end the bracket early.
+            out.extend(text.bytes().filter(|&b| b != 0x1b));
+            out.extend_from_slice(b"\x1b[201~");
+            out
+        } else {
+            text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
+        }
+    }
+
     /// Bytes to send back to the program: answers to its queries (cursor
     /// position, colors, size).
     pub fn replies(&mut self) -> Vec<Vec<u8>> {
@@ -172,6 +305,7 @@ impl Terminal {
         let area = buf.area;
         let content = self.term.renderable_content();
         let colors = content.colors;
+        let selection = content.selection;
         let offset = self.term.grid().display_offset();
         let grid = self.term.grid();
         let offset_lines = i32::try_from(offset).unwrap_or(0);
@@ -199,6 +333,9 @@ impl Terminal {
                 }
                 if source.flags.contains(Flags::HIDDEN) {
                     fg = bg;
+                }
+                if selection.is_some_and(|s| s.contains(Point::new(line, Column(usize::from(x))))) {
+                    bg = SELECTION_BG;
                 }
                 cell.fg = fg;
                 cell.bg = bg;
@@ -411,6 +548,47 @@ mod tests {
         assert_eq!(t.screen_text(), "l3\nl4\n");
         t.resize(30, 5);
         assert_eq!(t.size(), (30, 5));
+    }
+
+    #[test]
+    fn selection_and_paste() {
+        let mut t = Terminal::new(20, 3);
+        t.advance(b"one two\r\nthree");
+        t.select_start(0, 0, SelectionKind::Chars);
+        t.select_to(2, 0);
+        assert_eq!(t.selection().as_deref(), Some("one"));
+        let mut buf = Buffer::empty(ratatui_core::layout::Rect::new(0, 0, 20, 3));
+        let _ = t.render(&mut buf);
+        assert_eq!((buf[(1, 0)].bg, buf[(4, 0)].bg == SELECTION_BG), (SELECTION_BG, false));
+        t.select_start(5, 0, SelectionKind::Words);
+        assert_eq!(t.selection().as_deref(), Some("two"));
+        t.select_start(1, 1, SelectionKind::Lines);
+        assert_eq!(t.selection().as_deref(), Some("three\n"));
+        t.select_clear();
+        assert_eq!(t.selection(), None);
+
+        assert_eq!(t.encode_paste("a\nb"), b"a\rb");
+        t.advance(b"\x1b[?2004h");
+        assert_eq!(t.encode_paste("ls\x1b"), b"\x1b[200~ls\x1b[201~");
+    }
+
+    #[test]
+    fn mouse_for_programs() {
+        let mut t = Terminal::new(20, 3);
+        assert!(!t.wants_mouse());
+        assert_eq!(t.encode_mouse(MouseButton::Left, true, false, 0, 0, Mods::NONE), None);
+        t.advance(b"\x1b[?1000h");
+        assert!(t.wants_mouse() && !t.wants_drags());
+        assert_eq!(t.encode_mouse(MouseButton::Left, true, false, 1, 2, Mods::NONE), Some(b"\x1b[M \"#".to_vec()));
+        assert_eq!(t.encode_mouse(MouseButton::Left, false, false, 1, 2, Mods::NONE), Some(b"\x1b[M#\"#".to_vec()));
+        t.advance(b"\x1b[?1006h\x1b[?1002h");
+        assert!(t.wants_drags());
+        assert_eq!(t.encode_mouse(MouseButton::Right, false, false, 4, 0, Mods::NONE), Some(b"\x1b[<2;5;1m".to_vec()));
+        assert_eq!(
+            t.encode_mouse(MouseButton::WheelUp, true, false, 0, 0, Mods::CTRL),
+            Some(b"\x1b[<80;1;1M".to_vec())
+        );
+        assert_eq!(t.encode_mouse(MouseButton::Left, true, true, 0, 0, Mods::NONE), Some(b"\x1b[<32;1;1M".to_vec()));
     }
 
     #[test]

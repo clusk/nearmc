@@ -25,6 +25,7 @@ etagere = "0.2"
 pollster = "0.4"
 wgpu = "27"
 winit = "0.30"
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 
 [dev-dependencies]
 tempfile.workspace = true

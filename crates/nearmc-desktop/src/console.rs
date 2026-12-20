@@ -183,6 +183,22 @@ impl Console {
         }
     }
 
+    /// Bytes for the shell (pasted text, mouse events).
+    pub fn send(&mut self, bytes: &[u8]) {
+        if let Some(session) = self.session.as_mut() {
+            let _ = session.write(bytes);
+        }
+    }
+
+    #[must_use]
+    pub const fn terminal(&self) -> &Terminal {
+        &self.terminal
+    }
+
+    pub const fn terminal_mut(&mut self) -> &mut Terminal {
+        &mut self.terminal
+    }
+
     pub fn scroll(&mut self, lines: i32) {
         self.terminal.scroll(lines);
     }

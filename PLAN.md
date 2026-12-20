@@ -547,7 +547,8 @@ Fáze 8 je hotová.
 - [x] Zabudovaný terminál: emulátor `alacritty_terminal` nad dlouho žijícím shellem z `nearmc-shell`. `Ctrl+O` ukáže uživatelskou obrazovku, příkazy z panelů běží v ní a po skončení se vrátí panely. Výstup teče do emulátoru i při zobrazených panelech.
 - [x] `nearmc-shell` umí na Windows PowerShell (7, jinak 5) a cmd: značka výzvy prochází přes ConPTY (jde dřív než text kolem ní), konec procesu se pozná i bez zavřeného výstupu.
 - [x] F4 bez `$EDITOR`: na Windows Poznámkový blok, jinde mcedit nebo nano v terminálu okna.
-- [ ] Výběr a kopírování textu v terminálu, vkládání ze schránky, volba shellu v nastavení.
+- [x] Výběr textu v terminálu myší (tažení, dvojklik slovo, trojklik řádek), kopírování `Ctrl+Shift+C`, `Ctrl+Ins` a `Ctrl+C` při výběru, vkládání `Ctrl+Shift+V`, `Shift+Ins`, pravým tlačítkem (bez výběru) a prostředním. Programům, které chtějí myš (mc, htop), jdou kliky jim; výběr pak se `Shift`. V panelech `Ctrl+V` a `Shift+Ins` vkládají do příkazové řádky.
+- [ ] Volba shellu v nastavení.
 - [ ] Plynulé scrollování, držené modifikátory pro KeyBar, nastavení písma, binárky v Releases.
 
 ### Fáze 10: Editor a pluginy

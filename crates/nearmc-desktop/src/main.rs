@@ -8,10 +8,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use nearmc_app::{App, Buffer, Config, Key, KeyCode, Mouse, MouseKind, Options, Rect, Request, State};
+use nearmc_app::{App, Buffer, Config, Key, KeyCode, Mods, Mouse, MouseKind, Options, Rect, Request, State};
 use nearmc_core::t;
 use nearmc_desktop::console::Console;
 use nearmc_desktop::gpu::Gpu;
+use nearmc_desktop::terminal::{MouseButton as TermButton, SelectionKind};
 use nearmc_desktop::{FontConfig, Frame, GridRenderer, input};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
@@ -19,6 +20,9 @@ use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
+
+/// Clicks closer together than this make a double (triple) click.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 /// The longest the loop sleeps before polling the app again.
 const POLL: Duration = Duration::from_millis(100);
@@ -86,6 +90,55 @@ struct Desktop {
     /// The shell and its screen; shown instead of the panels when `console_shown`.
     console: Option<Console>,
     console_shown: bool,
+    clipboard: Clipboard,
+    /// The left button is down (a selection or a program's drag).
+    left_down: bool,
+    /// The last left click, for double and triple clicks: when, where, how
+    /// many in a row.
+    last_click: Option<(Instant, (u16, u16), u8)>,
+}
+
+/// The system clipboard, opened on first use and kept open: on X11 the
+/// copied text lives as long as the program that offers it.
+#[derive(Default)]
+struct Clipboard(Option<arboard::Clipboard>);
+
+impl Clipboard {
+    fn open(&mut self) -> Option<&mut arboard::Clipboard> {
+        if self.0.is_none() {
+            self.0 = arboard::Clipboard::new().ok();
+        }
+        self.0.as_mut()
+    }
+
+    fn get(&mut self) -> Option<String> {
+        self.open()?.get_text().ok().filter(|text| !text.is_empty())
+    }
+
+    fn set(&mut self, text: String) {
+        if let Some(clipboard) = self.open() {
+            let _ = clipboard.set_text(text);
+        }
+    }
+}
+
+/// Copy: Ctrl+Shift+C or Ctrl+Ins.
+fn is_copy(key: Key) -> bool {
+    let m = key.mods;
+    m.ctrl
+        && !m.alt
+        && match key.code {
+            KeyCode::Char('c') => m.shift,
+            KeyCode::Insert => !m.shift,
+            _ => false,
+        }
+}
+
+/// Paste: Ctrl+Shift+V or Shift+Ins (and Ctrl+V on the panels).
+fn is_paste(key: Key, plain_ctrl_v: bool) -> bool {
+    let m = key.mods;
+    (key.code == KeyCode::Char('v') && m.ctrl && !m.alt && (m.shift || plain_ctrl_v))
+        || (key.code == KeyCode::Insert && m.shift && !m.ctrl && !m.alt)
 }
 
 impl Desktop {
@@ -100,6 +153,9 @@ impl Desktop {
             buffer: Buffer::empty(Rect::new(0, 0, 1, 1)),
             console: None,
             console_shown: false,
+            clipboard: Clipboard::default(),
+            left_down: false,
+            last_click: None,
         }
     }
 
@@ -192,6 +248,26 @@ impl Desktop {
     /// to the panels, everything else goes to the shell.
     fn console_key(&mut self, key: Key) {
         let (Some(console), Some(app)) = (&mut self.console, &mut self.app) else { return };
+        let selected = console.terminal().selection();
+        // Ctrl+C copies while something is selected (else it interrupts).
+        let ctrl_c = key.code == KeyCode::Char('c') && key.mods == Mods::CTRL;
+        if is_copy(key) || (ctrl_c && selected.is_some()) {
+            if let Some(text) = selected {
+                self.clipboard.set(text);
+                console.terminal_mut().select_clear();
+            }
+            self.redraw();
+            return;
+        }
+        if is_paste(key, false) {
+            if let Some(text) = self.clipboard.get() {
+                let bytes = console.terminal().encode_paste(&text);
+                console.terminal_mut().scroll_to_bottom();
+                console.send(&bytes);
+            }
+            return;
+        }
+        console.terminal_mut().select_clear();
         let ctrl_o = key.code == KeyCode::Char('o') && key.mods.ctrl && !key.mods.alt;
         if ctrl_o && console.at_prompt() {
             self.console_shown = false;
@@ -378,6 +454,13 @@ impl ApplicationHandler for Desktop {
                     return;
                 }
                 let Some(app) = &mut self.app else { return };
+                if is_paste(key, true) {
+                    if let Some(text) = self.clipboard.get() {
+                        app.paste(&text);
+                    }
+                    self.redraw();
+                    return;
+                }
                 let outcome = app.handle_key(key);
                 if let Some(request) = outcome.request
                     && !self.fulfil(request)
@@ -387,7 +470,20 @@ impl ApplicationHandler for Desktop {
                 }
                 self.redraw();
             }
-            WindowEvent::CursorMoved { position, .. } => self.pointer = self.pointer_cell(position),
+            WindowEvent::CursorMoved { position, .. } => {
+                let cell = self.pointer_cell(position);
+                let moved = cell != self.pointer;
+                self.pointer = cell;
+                if moved && self.console_shown && self.left_down {
+                    self.console_drag();
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } if self.console_shown => {
+                self.console_mouse(button, state == ElementState::Pressed);
+            }
+            WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => {
+                self.left_down = false;
+            }
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
                 let kind = match button {
                     MouseButton::Left => MouseKind::Left,
@@ -403,11 +499,7 @@ impl ApplicationHandler for Desktop {
                     MouseScrollDelta::PixelDelta(p) => (p.y / 20.0) as f32,
                 };
                 if self.console_shown {
-                    if let Some(console) = &mut self.console {
-                        #[allow(clippy::cast_possible_truncation, reason = "a few lines")]
-                        console.scroll((lines * 3.0).round() as i32);
-                    }
-                    self.redraw();
+                    self.console_wheel(lines);
                     return;
                 }
                 let kind = if lines > 0.0 { MouseKind::ScrollUp } else { MouseKind::ScrollDown };
@@ -423,6 +515,120 @@ impl ApplicationHandler for Desktop {
 }
 
 impl Desktop {
+    /// The held modifiers, as the app's keys have them.
+    fn mods(&self) -> Mods {
+        let m = self.modifiers;
+        Mods { ctrl: m.control_key(), alt: m.alt_key(), shift: m.shift_key() }
+    }
+
+    /// A click on the user screen: for the program if it wants the mouse
+    /// (Shift selects anyway), else selecting, copying and pasting.
+    fn console_mouse(&mut self, button: MouseButton, pressed: bool) {
+        let mods = self.mods();
+        let (col, row) = self.pointer;
+        if button == MouseButton::Left {
+            self.left_down = pressed;
+        }
+        let Some(console) = &mut self.console else { return };
+        if console.terminal().wants_mouse() && !mods.shift {
+            let button = match button {
+                MouseButton::Left => TermButton::Left,
+                MouseButton::Middle => TermButton::Middle,
+                MouseButton::Right => TermButton::Right,
+                _ => return,
+            };
+            if let Some(bytes) = console.terminal().encode_mouse(button, pressed, false, col, row, mods) {
+                console.send(&bytes);
+            }
+            return;
+        }
+        if !pressed {
+            return;
+        }
+        match button {
+            MouseButton::Left => {
+                let now = Instant::now();
+                let count = match self.last_click {
+                    Some((at, cell, n)) if cell == (col, row) && now.duration_since(at) < DOUBLE_CLICK => n % 3 + 1,
+                    _ => 1,
+                };
+                self.last_click = Some((now, (col, row), count));
+                let kind = match count {
+                    1 => SelectionKind::Chars,
+                    2 => SelectionKind::Words,
+                    _ => SelectionKind::Lines,
+                };
+                console.terminal_mut().select_start(col, row, kind);
+            }
+            // As in the Windows console: copy what is selected, else paste.
+            MouseButton::Right => match console.terminal().selection() {
+                Some(text) => {
+                    self.clipboard.set(text);
+                    console.terminal_mut().select_clear();
+                }
+                None => self.paste_into_console(),
+            },
+            MouseButton::Middle => self.paste_into_console(),
+            _ => return,
+        }
+        self.redraw();
+    }
+
+    /// The mouse moved with the left button down.
+    fn console_drag(&mut self) {
+        let mods = self.mods();
+        let (col, row) = self.pointer;
+        let Some(console) = &mut self.console else { return };
+        let terminal = console.terminal();
+        if terminal.wants_mouse() && !mods.shift {
+            if terminal.wants_drags()
+                && let Some(bytes) = terminal.encode_mouse(TermButton::Left, true, true, col, row, mods)
+            {
+                console.send(&bytes);
+            }
+            return;
+        }
+        console.terminal_mut().select_to(col, row);
+        self.redraw();
+    }
+
+    fn console_wheel(&mut self, lines: f32) {
+        let mods = self.mods();
+        let (col, row) = self.pointer;
+        let Some(console) = &mut self.console else { return };
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a few steps")]
+        let steps = (lines.abs().round() as u32).clamp(1, 10);
+        let terminal = console.terminal();
+        if terminal.wants_mouse() && !mods.shift {
+            let button = if lines > 0.0 { TermButton::WheelUp } else { TermButton::WheelDown };
+            if let Some(bytes) = terminal.encode_mouse(button, true, false, col, row, mods) {
+                for _ in 0..steps {
+                    console.send(&bytes);
+                }
+            }
+            return;
+        }
+        if terminal.wheel_as_arrows() {
+            let code = if lines > 0.0 { KeyCode::Up } else { KeyCode::Down };
+            for _ in 0..steps * 3 {
+                console.key(Key::plain(code));
+            }
+            return;
+        }
+        #[allow(clippy::cast_possible_wrap, reason = "a few steps")]
+        let delta = steps as i32 * 3;
+        console.scroll(if lines > 0.0 { delta } else { -delta });
+        self.redraw();
+    }
+
+    fn paste_into_console(&mut self) {
+        let Some(text) = self.clipboard.get() else { return };
+        let Some(console) = &mut self.console else { return };
+        let bytes = console.terminal().encode_paste(&text);
+        console.terminal_mut().scroll_to_bottom();
+        console.send(&bytes);
+    }
+
     fn mouse(&mut self, kind: MouseKind, event_loop: &ActiveEventLoop) {
         if self.console_shown {
             return;
