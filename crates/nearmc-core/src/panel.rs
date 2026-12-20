@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::entry::Entry;
 use crate::glob::{self, MaskSet};
 use crate::sort::{self, SortKey, SortMode};
-use crate::view::DEFAULT_VIEW;
+use crate::view::{DEFAULT_VIEW, PluginCode};
 
 /// Totals for the panel footer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -50,9 +50,41 @@ pub struct Panel {
     /// A temporary panel (search results) and its title: entries are paths
     /// relative to `path`, from anywhere below it.
     pub temporary: Option<String>,
+    /// Plugin columns: header, alignment and values for one directory.
+    plugin_columns: HashMap<PluginCode, PluginColumn>,
+}
+
+/// What a plugin column shows in a panel.
+#[derive(Clone, Debug, Default)]
+pub struct PluginColumn {
+    pub header: String,
+    pub right_aligned: bool,
+    /// The directory the values belong to.
+    pub dir: PathBuf,
+    /// Values by entry name.
+    pub values: HashMap<OsString, String>,
 }
 
 impl Panel {
+    /// Stores what a plugin column shows here.
+    pub fn set_plugin_column(&mut self, code: PluginCode, column: PluginColumn) {
+        self.plugin_columns.insert(code, column);
+    }
+
+    /// The plugin column `code`, if known.
+    #[must_use]
+    pub fn plugin_column(&self, code: PluginCode) -> Option<&PluginColumn> {
+        self.plugin_columns.get(&code)
+    }
+
+    /// The value of plugin column `code` for `entry`, when it belongs to
+    /// the directory shown now.
+    #[must_use]
+    pub fn plugin_value(&self, code: PluginCode, entry: &Entry) -> Option<&str> {
+        let column = self.plugin_columns.get(&code)?;
+        (column.dir == self.path).then(|| column.values.get(&entry.name).map(String::as_str))?
+    }
+
     #[must_use]
     pub fn new(path: PathBuf) -> Self {
         Self {
@@ -73,6 +105,7 @@ impl Panel {
             page_rows: 20,
             dir_sizes: HashMap::new(),
             temporary: None,
+            plugin_columns: HashMap::new(),
         }
     }
 

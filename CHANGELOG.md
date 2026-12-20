@@ -23,6 +23,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `[editor]` in the config: `tab_size`, `expand_tabs`, `auto_indent`.
 - Copying in the terminal version reaches the system clipboard through the
   terminal (OSC 52); the window uses the system clipboard.
+- **Plugins in Rust, compiled in** (new crate `nearmc-plugins`): commands in
+  the `F11` menu run as background jobs with progress, columns for the panel
+  view modes (`columns = "N,GIT,S"`), hooks told about directory changes and
+  file operations, which may stop an operation. Each plugin is a cargo
+  feature of `nearmc-app`; `F11` → Plugins… turns them on and off
+  (`[plugins] disabled` in the config).
+- Plugin **checksum**: SHA-256 of the selected files and folders, writing
+  `SHA256SUMS`, checking files against such a list.
+- Plugin **git**: the `GIT` column with each file's state in git, and
+  commands for status, changes and history of the current file.
 
 ### Changed
 - `F4` opens the built-in editor; the external one (`$VISUAL`, `$EDITOR`) moved

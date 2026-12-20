@@ -16,9 +16,18 @@ nearmc-net.workspace = true
 nearmc-viewer.workspace = true
 nearmc-editor.workspace = true
 nearmc-shell.workspace = true
+nearmc-plugins.workspace = true
+nearmc-plugin-checksum = { workspace = true, optional = true }
+nearmc-plugin-git = { workspace = true, optional = true }
 
 serde.workspace = true
 toml.workspace = true
+
+[features]
+default = ["plugin-checksum", "plugin-git"]
+# Plugins compiled in: each can be left out of a build.
+plugin-checksum = ["dep:nearmc-plugin-checksum"]
+plugin-git = ["dep:nearmc-plugin-git"]
 
 [target.'cfg(unix)'.dependencies]
 uzers.workspace = true

@@ -127,6 +127,12 @@ fn run(
             app.poll();
             dirty = true;
         }
+        if let Some(request) = app.take_request() {
+            if !fulfil(request, terminal, enhanced, &mut app, &mut shell)? {
+                break;
+            }
+            dirty = true;
+        }
         if dirty {
             draw(terminal, &mut app)?;
             dirty = false;

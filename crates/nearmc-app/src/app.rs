@@ -26,6 +26,7 @@ use crate::help;
 use crate::keymap::{Action as KeyAction, Keymap, Profile, Stroke};
 use crate::keys::{Key, KeyCode, Mods, Mouse, MouseKind};
 use crate::state::State;
+use nearmc_plugins::Operation;
 
 mod archive;
 mod colors;
@@ -33,6 +34,7 @@ mod compare;
 mod editor;
 mod find;
 mod font;
+mod plugins;
 mod remote;
 mod shell;
 mod sides;
@@ -265,6 +267,8 @@ enum JobKind {
     Fetch,
     /// F7 on a server.
     Mkdir,
+    /// A plugin's command (F11).
+    Plugin,
 }
 
 /// A running operation.
@@ -285,6 +289,8 @@ struct Job {
     paused_total: Duration,
     /// (time, bytes done) over the last seconds, for the speed.
     samples: VecDeque<(Instant, u64)>,
+    /// The operation plugin hooks are told the end of.
+    hook: Option<plugins::HookOp>,
 }
 
 impl Job {
@@ -352,6 +358,7 @@ impl Job {
             JobKind::Pack => t!("Balím", "Packing"),
             JobKind::Fetch => t!("Stahuji", "Downloading"),
             JobKind::Mkdir => t!("Vytvářím adresář", "Making folder"),
+            JobKind::Plugin => t!("Pracuji", "Working"),
         };
         let mut lines = vec![verb.to_string(), p.current.to_string_lossy().into_owned()];
         if let Some(target) = &p.target {
@@ -520,6 +527,10 @@ enum MenuPurpose {
     Encodings,
     /// F8 in the editor.
     EditorEncodings,
+    /// F11: plugin commands (then the plugin list).
+    PluginCommands(Vec<Arc<dyn nearmc_plugins::Command>>),
+    /// F11 → Plugins…
+    PluginList,
     /// F2: the items shown (a submenu, or those fitting the file).
     User {
         title: String,
@@ -547,6 +558,13 @@ enum Layer {
 }
 
 enum Bg {
+    /// A plugin column's values for a directory.
+    PluginColumn {
+        side: usize,
+        code: nearmc_core::PluginCode,
+        dir: PathBuf,
+        values: std::collections::HashMap<OsString, String>,
+    },
     Listing {
         side: usize,
         seq: u64,
@@ -660,6 +678,16 @@ pub struct App {
     clipboard: Option<(String, bool)>,
     /// Where the editor's text was drawn (for clicks).
     editor_area: Rect,
+    /// Plugins compiled in, and which are on.
+    plugins: nearmc_plugins::Registry,
+    /// The operation `guard` let through, for the next job.
+    pending_hook: Option<plugins::HookOp>,
+    /// Results of running plugin commands, by job.
+    plugin_results: std::collections::HashMap<u64, plugins::PluginResult>,
+    /// A request a finished plugin command made, for the next poll.
+    plugin_request: Option<Request>,
+    /// Plugin columns being computed.
+    plugin_columns_pending: usize,
     /// Masks and places of Alt+F7 (oldest first).
     mask_history: Vec<String>,
     root_history: Vec<String>,
@@ -751,6 +779,11 @@ impl App {
             replace_history: state.replaces,
             clipboard: None,
             editor_area: Rect::default(),
+            plugins: nearmc_plugins::Registry::default(),
+            pending_hook: None,
+            plugin_results: std::collections::HashMap::new(),
+            plugin_request: None,
+            plugin_columns_pending: 0,
             mask_history: state.masks,
             root_history: state.roots,
             find_defaults: find::FindDefaults::default(),
@@ -763,6 +796,9 @@ impl App {
             keymap,
             chord: None,
         };
+        app.plugins = nearmc_plugins::Registry::new(plugins::registered());
+        app.plugins.set_disabled(&app.config.plugins.disabled);
+        app.views = app.plugin_views();
         app.load(0, options.left, None);
         app.load(1, options.right, None);
         let mut errors = key_errors;
@@ -831,7 +867,7 @@ impl App {
     /// A background operation or listing is still running.
     #[must_use]
     pub fn busy(&self) -> bool {
-        !self.jobs.is_empty() || self.panels.iter().any(|p| p.loading)
+        !self.jobs.is_empty() || self.panels.iter().any(|p| p.loading) || self.plugin_columns_pending > 0
     }
 
     // ---- background work -------------------------------------------------
@@ -900,6 +936,12 @@ impl App {
 
     /// Processes results of background work and due refreshes. Returns
     /// whether anything visible changed.
+    /// A request that work in the background made (a plugin command that
+    /// runs a shell command); the frontend fulfils it after `poll`.
+    pub fn take_request(&mut self) -> Option<Request> {
+        self.plugin_request.take()
+    }
+
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
         while let Ok(event) = self.rx.try_recv() {
@@ -947,6 +989,7 @@ impl App {
 
     fn on_background(&mut self, event: Bg) {
         match event {
+            Bg::PluginColumn { side, code, dir, values } => self.on_plugin_column(side, code, dir, values),
             Bg::Listing { side, seq, path, focus, auto, temporary, result } => {
                 if seq != self.seq[side] {
                     return;
@@ -960,12 +1003,17 @@ impl App {
                 }
                 match result {
                     Ok(entries) => {
-                        if panel.path != path {
+                        let moved = panel.path != path;
+                        if moved {
                             // Changes seen in the old directory do not matter any more.
                             self.changed[side] = None;
                         }
                         panel.push_history(&path);
                         panel.set_listing(path, entries, focus);
+                        self.fill_plugin_columns(side);
+                        if moved {
+                            self.hooks_dir_changed(side);
+                        }
                         if remote::is_remote(&self.panels[side].path) {
                             self.watcher.unwatch(side);
                         } else {
@@ -1028,6 +1076,11 @@ impl App {
             }
             _ => true,
         });
+        self.hooks_after(job.hook.clone(), report.errors.is_empty() && !report.cancelled);
+        if job.kind == JobKind::Plugin {
+            self.plugin_request = self.finish_plugin(id, &job.title);
+            return;
+        }
         if job.kind == JobKind::Compare {
             self.finish_compare(report);
             return;
@@ -1101,6 +1154,7 @@ impl App {
             paused_since: None,
             paused_total: Duration::ZERO,
             samples: VecDeque::new(),
+            hook: self.pending_hook.take(),
         });
         let tx = self.tx.clone();
         let waker = self.waker.clone();
@@ -1372,15 +1426,11 @@ impl App {
             KeyAction::Help => self.show_help(),
             KeyAction::Options => self.options_menu(),
             KeyAction::Jobs => self.jobs_menu(),
+            KeyAction::Plugins => self.plugins_menu(),
             KeyAction::SwitchPanel => self.active = 1 - a,
             KeyAction::SwapPanels => self.swap_panels(),
             KeyAction::Reload => self.reload(a),
-            KeyAction::ToggleHidden => {
-                let show = !self.panels[a].show_hidden;
-                for panel in &mut self.panels {
-                    panel.set_show_hidden(show);
-                }
-            }
+            KeyAction::ToggleHidden => self.toggle_hidden(),
             KeyAction::SortName => self.panels[a].set_sort(SortKey::Name),
             KeyAction::SortExtension => self.panels[a].set_sort(SortKey::Extension),
             KeyAction::SortTime => self.panels[a].set_sort(SortKey::Modified),
@@ -1453,6 +1503,14 @@ impl App {
             KeyAction::QuickView | KeyAction::Info | KeyAction::Tree => {}
         }
         None
+    }
+
+    /// Hidden files in both panels, after the active one.
+    fn toggle_hidden(&mut self) {
+        let show = !self.panels[self.active].show_hidden;
+        for panel in &mut self.panels {
+            panel.set_show_hidden(show);
+        }
     }
 
     fn swap_panels(&mut self) {
@@ -2086,6 +2144,12 @@ impl App {
             self.keymap.profile.label()
         ));
         lines.extend(self.keymap.help_lines());
+        let plugins = self.plugin_help();
+        if !plugins.is_empty() {
+            lines.push(String::new());
+            lines.push(t!("# Pluginy (F11)", "# Plugins (F11)").to_string());
+            lines.extend(plugins);
+        }
         self.layers.push(Layer::Text(TextView::new(t!("Nápověda nearmc", "nearmc help"), lines)));
     }
 
@@ -2505,6 +2569,10 @@ impl App {
             preserve: self.transfer_defaults.preserve,
             follow_links: self.transfer_defaults.follow,
         };
+        let operation = if mode == ops::Mode::Copy { Operation::Copy } else { Operation::Move };
+        if !self.guard(operation, &sources, Some(&target)) {
+            return;
+        }
         let focus = self.new_name(side, &target, into);
         let kind = if mode == ops::Mode::Copy { JobKind::Copy } else { JobKind::Move };
         self.start_job(kind, title, side, focus, move |control, ui| {
@@ -2567,6 +2635,9 @@ impl App {
             .unwrap_or(ops::LinkKind::Symbolic);
         let into = text.ends_with('/');
         let target = self.resolve(&text);
+        if !self.guard(Operation::Link, &sources, Some(&target)) {
+            return;
+        }
         let focus = self.new_name(side, &target, into);
         self.start_job(JobKind::Link, t!("Odkazy", "Links"), side, focus, move |control, ui| {
             ops::link(&sources, &target, into, kind, control, ui)
@@ -2634,6 +2705,7 @@ impl App {
     fn set_view(&mut self, side: usize, index: usize) {
         if let Some(view) = self.views.get(index) {
             self.panels[side].set_view(index, view.stripes);
+            self.fill_plugin_columns(side);
         }
     }
 
@@ -2791,7 +2863,13 @@ impl App {
             }
             InputPurpose::Mkdir => {
                 let path = self.resolve(text);
-                match ops::mkdir(&path) {
+                if !self.guard(Operation::Mkdir, std::slice::from_ref(&path), None) {
+                    return None;
+                }
+                let result = ops::mkdir(&path);
+                let hook = self.pending_hook.take();
+                self.hooks_after(hook, result.is_ok());
+                match result {
                     Ok(()) => {
                         // Put the cursor on the first new component in this panel.
                         let focus = path
@@ -2839,7 +2917,7 @@ impl App {
                 }
             }
             ConfirmPurpose::Delete { paths, mode, side } => {
-                if index == 0 {
+                if index == 0 && self.guard(Operation::Delete, &paths, None) {
                     let title = match mode {
                         DeleteMode::Trash => t!("Přesun do koše", "Move to trash"),
                         DeleteMode::Permanent => t!("Mazání", "Delete"),
@@ -3212,6 +3290,8 @@ impl App {
             | MenuPurpose::Keymaps => {}
             MenuPurpose::Encodings => self.on_encoding(index),
             MenuPurpose::EditorEncodings => self.on_editor_encoding(index),
+            MenuPurpose::PluginCommands(commands) => return self.on_plugins_menu(index, &commands),
+            MenuPurpose::PluginList => self.on_plugin_list(index),
             MenuPurpose::User { title, items } => return self.on_user_item(&title, items, index),
         }
         None

@@ -33,7 +33,51 @@ pub enum Column {
     Links,
     /// X: extension.
     Extension,
+    /// A column of a plugin, by its code (`GIT`).
+    Plugin(PluginCode),
 }
+
+/// The code of a plugin's column: 1–8 ASCII letters and digits, starting
+/// with a letter, upper case.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PluginCode {
+    bytes: [u8; 8],
+    len: u8,
+}
+
+impl PluginCode {
+    /// The code of `text` (any case), if it is a valid one.
+    #[must_use]
+    pub fn new(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let valid = (1..=8).contains(&text.len())
+            && text.bytes().all(|b| b.is_ascii_alphanumeric())
+            && text.bytes().next().is_some_and(|b| b.is_ascii_alphabetic());
+        if !valid {
+            return None;
+        }
+        let mut bytes = [0; 8];
+        for (slot, b) in bytes.iter_mut().zip(text.bytes()) {
+            *slot = b.to_ascii_uppercase();
+        }
+        Some(Self { bytes, len: u8::try_from(text.len()).ok()? })
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or_default()
+    }
+}
+
+impl std::fmt::Debug for PluginCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// The width of a plugin column without one in the configuration: the
+/// application puts the plugin's own width there.
+pub const PLUGIN_WIDTH: u16 = u16::MAX;
 
 impl Column {
     pub const ALL: [Self; 12] = [
@@ -52,7 +96,7 @@ impl Column {
     ];
 
     #[must_use]
-    pub const fn code(self) -> &'static str {
+    pub fn code(&self) -> &str {
         match self {
             Self::Name => "N",
             Self::Size => "S",
@@ -66,13 +110,15 @@ impl Column {
             Self::Group => "G",
             Self::Links => "LN",
             Self::Extension => "X",
+            Self::Plugin(code) => code.as_str(),
         }
     }
 
+    /// A built-in column's code, or else a plugin's.
     #[must_use]
     pub fn parse(code: &str) -> Option<Self> {
         let code = code.trim().to_ascii_uppercase();
-        Self::ALL.into_iter().find(|c| c.code() == code)
+        Self::ALL.into_iter().find(|c| c.code() == code).or_else(|| PluginCode::new(&code).map(Self::Plugin))
     }
 
     /// Column header.
@@ -91,6 +137,8 @@ impl Column {
             Self::Group => crate::t!("Skupina", "Group"),
             Self::Links => crate::t!("Odk", "Lnk"),
             Self::Extension => crate::t!("Přípona", "Ext"),
+            // The panel knows the plugin's header.
+            Self::Plugin(_) => "",
         }
     }
 
@@ -105,6 +153,7 @@ impl Column {
             Self::Mode => 10,
             Self::Links => 3,
             Self::Extension => 7,
+            Self::Plugin(_) => PLUGIN_WIDTH,
         }
     }
 
@@ -148,9 +197,13 @@ impl From<ViewConfig> for ViewSpec {
 
 impl From<ViewSpec> for ViewConfig {
     fn from(spec: ViewSpec) -> Self {
-        let codes: Vec<&str> = spec.all_columns().map(|c| c.column.code()).collect();
-        let widths: Vec<String> = spec.all_columns().map(|c| c.width.to_string()).collect();
-        Self { name: spec.name, columns: codes.join(","), widths: widths.join(",") }
+        let columns = spec.all_columns().map(|c| c.column.code()).collect::<Vec<_>>().join(",");
+        // A plugin column without a width of its own keeps the plugin's.
+        let widths: Vec<String> = spec
+            .all_columns()
+            .map(|c| if c.width == PLUGIN_WIDTH { String::new() } else { c.width.to_string() })
+            .collect();
+        Self { name: spec.name, columns, widths: widths.join(",") }
     }
 }
 
@@ -236,6 +289,17 @@ pub const DEFAULT_VIEW: usize = 2;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugin_columns() {
+        let spec = ViewSpec::parse("Git", "N,git,S,hg2,9x,TOOLONGCODE", "0,,8,4");
+        let codes: Vec<&str> = spec.columns.iter().map(|c| c.column.code()).collect();
+        assert_eq!(codes, ["N", "GIT", "S", "HG2"], "invalid codes are left out");
+        assert_eq!(spec.columns[1].width, PLUGIN_WIDTH);
+        assert_eq!(spec.columns[3].width, 4);
+        let config = ViewConfig::from(spec);
+        assert_eq!((config.columns.as_str(), config.widths.as_str()), ("N,GIT,S,HG2", "0,,8,4"));
+    }
 
     #[test]
     fn parsing() {

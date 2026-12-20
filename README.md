@@ -86,6 +86,17 @@ drawn by the GPU, with a built-in terminal.
 - **A growing file is followed** like `tail -f` while its end is in view.
   `F6` switches to the editor.
 
+**Plugins**
+- **Plugins in Rust, compiled in:** `F11` offers their commands, panel view
+  modes take their columns, and they can watch or stop file operations.
+  Each is a cargo feature, so a build can leave it out, and `F11` →
+  Plugins… turns them on and off.
+- **checksum:** SHA-256 of the selected files and folders, writing
+  `SHA256SUMS`, checking files against such a list.
+- **git:** the `GIT` column with each file's state (`M`, `A`, `?`, `*` for a
+  folder with changes inside) and commands for status, changes and history
+  of the current file.
+
 **Editor**
 - **The built-in editor `F4`** with keys as in FAR's editor. `F6` switches
   between it and the viewer, `Shift+F4` starts a new file.
@@ -304,12 +315,17 @@ tab_size = 8
 expand_tabs = false                   # Tab inserts spaces
 auto_indent = true                    # a new line keeps the indentation
 
+[plugins]
+disabled = ["git"]                    # plugins turned off (F11 → Plugins…)
+
 [[views]]                             # 10 modes, in the order Ctrl+1 … Ctrl+0
 name = "Full"
 columns = "N,S,D,T"                   # N name, S size, D date, T time,
 widths = "0,8,8,5"                    # DM/DC/DA modified/created/accessed,
                                       # A permissions, O owner, G group,
-                                      # LN link count, X extension; 0 = flexible
+                                      # LN link count, X extension, plugin
+                                      # columns (GIT); 0 = flexible, an empty
+                                      # width = the column's own
 
 [[highlight]]                         # the first matching rule wins
 masks = "*.rs,*.toml"
@@ -390,7 +406,8 @@ command = ["git status", "git stash list"]   # the lines run one after another
 - [x] **Phase 9:** the GPU window `nearmc-desktop` for Linux, Windows and macOS
       with a built-in terminal, text selection, shell choice, smooth scrolling
       and font settings (v0.10.0)
-- [ ] **Phase 10:** built-in editor (done), plugins in Rust (later also in WASM)
+- [ ] **Phase 10:** built-in editor and plugins in Rust (done; later perhaps
+      WASM plugins and syntax highlighting)
 - [ ] **Phase 11:** packages: deb, rpm, AUR, Flatpak, winget, Homebrew
 
 ## Versions and releases
@@ -425,6 +442,9 @@ cargo fmt --all
 | `nearmc-ui` | drawing into a buffer, themes, dialogs |
 | `nearmc-viewer` | the viewer: reading in blocks, encodings, search, hex |
 | `nearmc-editor` | the editor: text on a rope (`ropey`), undo, blocks, search and replace, encodings and line endings |
+| `nearmc-plugins` | the plugin interface: commands, panel columns, hooks; the registry |
+| `plugins/checksum` | plugin: SHA-256, `SHA256SUMS` |
+| `plugins/git` | plugin: the `GIT` column and git commands |
 | `nearmc-find` | finding files: parallel walk, `.gitignore`, contents, regex |
 | `nearmc-app` | the application logic, independent of the frontend |
 | `nearmc-shell` | the persistent shell in a pseudoterminal, prompt hooks for bash, zsh, PowerShell and cmd |

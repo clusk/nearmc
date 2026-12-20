@@ -13,6 +13,6 @@ pub mod view;
 pub use entry::{Entry, EntryKind};
 pub use glob::MaskSet;
 pub use i18n::{Language, LanguageSetting};
-pub use panel::Panel;
+pub use panel::{Panel, PluginColumn};
 pub use sort::{SortKey, SortMode};
-pub use view::{Column, ColumnSpec, ViewSpec};
+pub use view::{Column, ColumnSpec, PluginCode, ViewSpec};

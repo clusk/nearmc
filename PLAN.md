@@ -2,7 +2,7 @@
 
 A two-panel file manager in the style of **FAR Manager 3** (with elements of Midnight Commander), written in **Rust**. It will run on **Linux, Windows and macOS** as a native application and render through the **GPU** (wgpu). The renderer is inspired by the uwterm project.
 
-> Status: phases 1–9 done (v0.10.0) for both the terminal version and the GPU window; phase 10 has the built-in editor. Details in the “Status” sections below.
+> Status: phases 1–9 done (v0.10.0) for both the terminal version and the GPU window; phase 10 has the built-in editor and plugins in Rust (step 1). Details in the “Status” sections below.
 
 ---
 
@@ -575,7 +575,10 @@ Phase 8 is done.
 - [x] Keys as in FAR's editor: F2, Shift+F2 (name, encoding, BOM, line endings), F6 to the viewer and back, F7/Ctrl+F7/Shift+F7/Alt+F7, F8 encoding (an unchanged file is decoded again), Alt+F8 go to line:column, Shift+F10 save and close, Esc/F10 with a question about unsaved changes. F4 opens the built-in editor, Alt+F4 the external one.
 - [x] Saving through a temporary file beside the original with its permissions (in place for files with several hard links); a change on disk since loading is asked about.
 - [ ] Syntax highlighting (optional).
-- [ ] Plugins, step 1.
+- [x] Plugins, step 1: crate `nearmc-plugins` with the traits `Command` (run as a job with progress, pause and cancel; the result is a message, refresh, view, edit, go to or a shell command), `Column` (codes in view modes such as `N,GIT,S`, values computed in the background after each listing) and `Hook` (directory change, before an operation with a veto, after it with the result), `Plugin` and `Registry`. Plugins are crates in `plugins/`, switched by cargo features of `nearmc-app` (`plugin-checksum`, `plugin-git`, both on by default) and on and off at runtime (`F11` → Plugins…, `[plugins] disabled`). A plugin that panics fails its command or shows an empty column, nothing more.
+- [x] Plugin `checksum`: SHA-256 of files and folders, writing `SHA256SUMS`, checking against such a list.
+- [x] Plugin `git`: the `GIT` column (`git status`: `M`, `A`, `?`…, `*` for a folder with changes inside) and commands status, changes and history of the file.
+- [ ] `VfsProvider` for plugins: archives and SFTP stay built in for now; the trait comes when a plugin needs its own file system.
 
 ### Phase 11: Distribution
 - **Linux:** AppImage, deb, rpm, AUR, Flatpak.

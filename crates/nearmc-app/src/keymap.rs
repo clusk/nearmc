@@ -67,6 +67,7 @@ impl Action {
             Self::SortSize => ("Velik.", "Size"),
             Self::Unsorted => ("Neřad.", "Unsort"),
             Self::Jobs => ("Úlohy", "Jobs"),
+            Self::Plugins => ("Plugin", "Plugin"),
             Self::Attributes => ("Atrib.", "Attrs"),
             Self::Compare => ("Porov.", "Compar"),
             Self::QuickView => ("Náhled", "QView"),
@@ -140,6 +141,7 @@ actions! {
     Help = "help", "nápověda", "help";
     Options = "options", "nastavení (menu F9)", "options (F9 menu)";
     Jobs = "jobs", "operace na pozadí", "background operations";
+    Plugins = "plugins", "příkazy pluginů", "plugin commands";
     SwitchPanel = "switch_panel", "přepnout panel", "switch panel";
     SwapPanels = "swap_panels", "prohodit panely", "swap panels";
     Reload = "reload", "obnovit panel", "reread panel";
@@ -511,6 +513,7 @@ const FAR: &[(&str, Action)] = &[
     ("Alt+F8", A::CommandHistory),
     ("F9", A::Options),
     ("F10", A::Quit),
+    ("F11", A::Plugins),
     ("F12", A::Jobs),
     ("Alt+F12", A::DirHistory),
     ("Alt+F1", A::LocationLeft),
@@ -575,6 +578,7 @@ const MC: &[(&str, Action)] = &[
     ("F8", A::Delete),
     ("F9", A::Options),
     ("F10", A::Quit),
+    ("F11", A::Plugins),
     ("F12", A::Jobs),
     ("Tab", A::SwitchPanel),
     ("Shift+Tab", A::SwitchPanel),

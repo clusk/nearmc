@@ -159,14 +159,11 @@ pub fn render(
     title(buf, area, panel, active, theme, home);
     let header = Theme::bold(c.header, c.panel_bg);
     for cell in stripes.iter().flat_map(|(_, cells)| cells) {
-        draw::text(
-            buf,
-            cell.x,
-            y0 + 1,
-            &draw::center(cell.column.label(), usize::from(cell.width)),
-            cell.width,
-            header,
-        );
+        let label = match &cell.column {
+            Column::Plugin(code) => panel.plugin_column(*code).map_or(code.as_str(), |c| c.header.as_str()),
+            column => column.label(),
+        };
+        draw::text(buf, cell.x, y0 + 1, &draw::center(label, usize::from(cell.width)), cell.width, header);
     }
 
     let rows = usize::from(list.height);
@@ -188,8 +185,14 @@ pub fn render(
                 if cell.column == Column::Name {
                     name_cell(buf, *cell, y, entry, selected, style, theme);
                 } else {
-                    let text = cell_text(entry, cell.column);
-                    let text = if cell.column.right_aligned() {
+                    let (text, right) = match cell.column {
+                        Column::Plugin(code) => (
+                            panel.plugin_value(code, entry).unwrap_or_default().to_string(),
+                            panel.plugin_column(code).is_some_and(|c| c.right_aligned),
+                        ),
+                        column => (cell_text(entry, column), column.right_aligned()),
+                    };
+                    let text = if right {
                         draw::pad_left(&text, usize::from(cell.width))
                     } else {
                         draw::pad(&text, usize::from(cell.width), theme.lines.truncation)
@@ -285,6 +288,7 @@ fn cell_text(entry: &Entry, column: Column) -> String {
         Column::Group => entry.group.as_deref().map_or_else(|| entry.gid.to_string(), str::to_string),
         Column::Links => entry.nlink.to_string(),
         Column::Extension => entry.extension().unwrap_or_default(),
+        Column::Plugin(_) => String::new(),
     }
 }
 

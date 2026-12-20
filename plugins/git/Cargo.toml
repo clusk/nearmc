@@ -1,0 +1,18 @@
+[package]
+name = "nearmc-plugin-git"
+description = "nearmc plugin: a git status column and git commands for the current file"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+nearmc-core.workspace = true
+nearmc-plugins.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

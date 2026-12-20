@@ -1,0 +1,19 @@
+[package]
+name = "nearmc-plugin-checksum"
+description = "nearmc plugin: SHA-256 checksums of files, SHA256SUMS written and verified"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+nearmc-core.workspace = true
+nearmc-plugins.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

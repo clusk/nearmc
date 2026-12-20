@@ -61,7 +61,8 @@ impl Control {
     }
 
     /// Waits while paused. False when the operation was cancelled.
-    fn proceed(&self) -> bool {
+    #[must_use]
+    pub fn proceed(&self) -> bool {
         while self.is_paused() && !self.is_cancelled() {
             std::thread::sleep(Duration::from_millis(50));
         }

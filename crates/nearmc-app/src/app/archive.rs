@@ -102,6 +102,9 @@ impl App {
             );
             return;
         }
+        if !self.guard(nearmc_plugins::Operation::Extract, &sources, Some(target)) {
+            return;
+        }
         let target = target.to_path_buf();
         self.start_job(JobKind::Extract, t!("Rozbalit", "Unpack"), side, None, move |control, ui| {
             archive::extract(&sources, &target, existing, control, ui)
@@ -182,6 +185,9 @@ impl App {
         let focus = (path.parent() == Some(self.panels[side].path.as_path()))
             .then(|| path.file_name().map(OsStr::to_os_string))
             .flatten();
+        if !self.guard(nearmc_plugins::Operation::Pack, &sources, Some(&path)) {
+            return;
+        }
         self.start_job(JobKind::Pack, t!("Zabalit", "Pack"), side, focus, move |control, ui| {
             archive::pack(&sources, &path, Path::new(""), existing, control, ui)
         });
@@ -196,6 +202,9 @@ impl App {
         existing: Existing,
         side: usize,
     ) {
+        if !self.guard(nearmc_plugins::Operation::Pack, &sources, Some(&into)) {
+            return;
+        }
         self.start_job(JobKind::Pack, t!("Přidat do archivu", "Add to archive"), side, None, move |control, ui| {
             archive::pack(&sources, &into, &inner, existing, control, ui)
         });
@@ -213,13 +222,16 @@ impl App {
         let source = path.clone();
         if super::remote::is_remote(&path) {
             self.start_job(JobKind::Fetch, t!("Stáhnout", "Download"), self.active, None, move |control, ui| {
-                if let Err(err) = fs::create_dir_all(&dir) {
+                if let Err(err) = make_scratch(&dir) {
                     return ops::Report { errors: vec![(dir, ops::describe(&err))], ..ops::Report::default() };
                 }
                 nearmc_vfs::remote::transfer(&[source], &dir, true, ops::Mode::Copy, Existing::Overwrite, control, ui)
             });
         } else {
             self.start_job(JobKind::Peek, t!("Rozbalit", "Unpack"), self.active, None, move |control, ui| {
+                if let Err(err) = make_scratch(&dir) {
+                    return ops::Report { errors: vec![(dir, ops::describe(&err))], ..ops::Report::default() };
+                }
                 archive::extract(&[source], &dir, Existing::Overwrite, control, ui)
             });
         }
@@ -241,6 +253,20 @@ impl App {
             viewer.set_path(shown);
         }
     }
+}
+
+/// Makes a folder for unpacked copies. Another app of this process that
+/// ends removes the shared root when it looks empty, so a lost race is
+/// tried again.
+fn make_scratch(dir: &Path) -> std::io::Result<()> {
+    let mut result = fs::create_dir_all(dir);
+    for _ in 0..5 {
+        if result.is_ok() {
+            break;
+        }
+        result = fs::create_dir_all(dir);
+    }
+    result
 }
 
 impl Drop for App {

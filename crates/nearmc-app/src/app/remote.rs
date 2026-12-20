@@ -17,6 +17,8 @@ use nearmc_ui::dialog::{ConfirmDialog, InputDialog, MenuItem};
 use nearmc_vfs::ops::{self, DeleteMode, Existing, Mode};
 use nearmc_vfs::remote as paths;
 
+use nearmc_plugins::Operation;
+
 use super::{App, Bg, ConfirmPurpose, InputPurpose, JobKind, Layer, Waker};
 
 /// The connection name and the path on the server.
@@ -264,6 +266,10 @@ impl App {
         let focus = (!into && target.parent() == Some(self.panels[side].path.as_path()))
             .then(|| target.file_name().map(std::ffi::OsStr::to_os_string))
             .flatten();
+        let operation = if mode == Mode::Copy { Operation::Copy } else { Operation::Move };
+        if !self.guard(operation, &sources, Some(&target)) {
+            return;
+        }
         let kind = if mode == Mode::Copy { JobKind::Copy } else { JobKind::Move };
         self.start_job(kind, title, side, focus, move |control, ui| {
             paths::transfer(&sources, &target, into, mode, existing, control, ui)
@@ -289,6 +295,9 @@ impl App {
 
     pub(super) fn start_remote_delete(&mut self, paths: Vec<PathBuf>, side: usize) {
         let title = t!("Mazání", "Delete");
+        if !self.guard(Operation::Delete, &paths, None) {
+            return;
+        }
         self.start_job(JobKind::Delete(DeleteMode::Permanent), title, side, None, move |control, ui| {
             paths::delete(&paths, control, ui)
         });
@@ -301,6 +310,9 @@ impl App {
             .ok()
             .and_then(|rest| rest.components().next())
             .map(|c| c.as_os_str().to_os_string());
+        if !self.guard(Operation::Mkdir, std::slice::from_ref(&path), None) {
+            return;
+        }
         self.start_job(JobKind::Mkdir, t!("Nový adresář", "Make folder"), side, focus, move |_, _| {
             let mut report = ops::Report::default();
             match paths::mkdir_all(&path) {

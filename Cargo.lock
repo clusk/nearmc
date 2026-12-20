@@ -2461,6 +2461,9 @@ dependencies = [
  "nearmc-editor",
  "nearmc-find",
  "nearmc-net",
+ "nearmc-plugin-checksum",
+ "nearmc-plugin-git",
+ "nearmc-plugins",
  "nearmc-shell",
  "nearmc-ui",
  "nearmc-vfs",
@@ -2542,6 +2545,32 @@ dependencies = [
  "sha1",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "nearmc-plugin-checksum"
+version = "0.10.0"
+dependencies = [
+ "nearmc-core",
+ "nearmc-plugins",
+ "sha2 0.11.3",
+ "tempfile",
+]
+
+[[package]]
+name = "nearmc-plugin-git"
+version = "0.10.0"
+dependencies = [
+ "nearmc-core",
+ "nearmc-plugins",
+ "tempfile",
+]
+
+[[package]]
+name = "nearmc-plugins"
+version = "0.10.0"
+dependencies = [
+ "nearmc-core",
 ]
 
 [[package]]

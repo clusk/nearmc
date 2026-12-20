@@ -531,10 +531,11 @@ impl ApplicationHandler for Desktop {
         self.redraw();
     }
 
-    fn user_event(&mut self, _: &ActiveEventLoop, (): ()) {
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, (): ()) {
         if let Some(app) = &mut self.app {
             app.poll();
         }
+        self.background_request(event_loop);
         self.pump_console();
         self.redraw();
     }
@@ -546,7 +547,7 @@ impl ApplicationHandler for Desktop {
         let Some(app) = &mut self.app else { return };
         let changed = app.poll();
         let next = app.next_refresh().map_or(Instant::now() + POLL, |at| at.min(Instant::now() + POLL));
-        if changed {
+        if self.background_request(event_loop) || changed {
             self.redraw();
         }
         event_loop.set_control_flow(ControlFlow::WaitUntil(next));
@@ -761,6 +762,15 @@ impl Desktop {
         let bytes = console.terminal().encode_paste(&text);
         console.terminal_mut().scroll_to_bottom();
         console.send(&bytes);
+    }
+
+    /// Fulfils what background work asked for; true when there was something.
+    fn background_request(&mut self, event_loop: &ActiveEventLoop) -> bool {
+        let Some(request) = self.app.as_mut().and_then(App::take_request) else { return false };
+        if !self.fulfil(request) {
+            event_loop.exit();
+        }
+        true
     }
 
     fn mouse(&mut self, kind: MouseKind, event_loop: &ActiveEventLoop) {

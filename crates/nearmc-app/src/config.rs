@@ -111,6 +111,15 @@ impl Default for EditorSettings {
     }
 }
 
+/// `[plugins]`: the plugins compiled in.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PluginSettings {
+    /// Ids of the plugins that are turned off (`["git"]`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub disabled: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -127,6 +136,7 @@ pub struct Config {
     pub smooth_scroll: bool,
     pub font: FontSettings,
     pub editor: EditorSettings,
+    pub plugins: PluginSettings,
     pub style: LineStyle,
     pub palette: PaletteKind,
     /// Icons in front of names: `off`, `simple` (any font) or `nerd`
@@ -161,6 +171,7 @@ impl Default for Config {
             smooth_scroll: true,
             font: FontSettings::default(),
             editor: EditorSettings::default(),
+            plugins: PluginSettings::default(),
             style: LineStyle::default(),
             palette: PaletteKind::default(),
             icons: IconSet::Off,
