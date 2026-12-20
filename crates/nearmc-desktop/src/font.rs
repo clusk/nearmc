@@ -71,6 +71,22 @@ fn store() -> MutexGuard<'static, FontStore> {
     STORE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The installed monospace families, sorted, for the font menu.
+#[must_use]
+pub fn monospace_families() -> Vec<String> {
+    let store = store();
+    let mut families: Vec<String> = store
+        .system
+        .db()
+        .faces()
+        .filter(|face| face.monospaced)
+        .filter_map(|face| face.families.first().map(|(name, _)| name.clone()))
+        .collect();
+    families.sort_by_key(|name| name.to_lowercase());
+    families.dedup();
+    families
+}
+
 /// Picks the configured family if installed, otherwise the first available
 /// fallback, otherwise the generic monospace family.
 #[must_use]
@@ -221,6 +237,20 @@ mod tests {
                 glyph.width,
                 cell.width
             );
+        }
+    }
+
+    #[test]
+    fn monospace_families_are_listed_once() {
+        let families = monospace_families();
+        let mut seen = families.clone();
+        seen.dedup();
+        assert_eq!(seen, families);
+        // Whatever the system has: the fallback found is one of them.
+        if let Some(found) = resolve_family("no such family")
+            && !families.is_empty()
+        {
+            assert!(families.iter().any(|f| f.eq_ignore_ascii_case(&found)), "{found} not in {families:?}");
         }
     }
 

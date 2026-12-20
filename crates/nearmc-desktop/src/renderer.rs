@@ -312,6 +312,17 @@ impl GridRenderer {
         self.metrics
     }
 
+    #[must_use]
+    pub const fn font(&self) -> &FontConfig {
+        &self.font
+    }
+
+    /// The display scale the font is measured for.
+    #[must_use]
+    pub const fn scale(&self) -> f32 {
+        self.scale
+    }
+
     /// The grid that fits `target` physical pixels: columns and rows.
     #[must_use]
     pub fn grid(&self, target: (u32, u32)) -> (u16, u16) {

@@ -31,6 +31,7 @@ mod archive;
 mod colors;
 mod compare;
 mod find;
+mod font;
 mod remote;
 mod shell;
 mod sides;
@@ -112,6 +113,7 @@ const EXISTING: [ops::Existing; 6] = [
 ];
 
 enum InputPurpose {
+    FontSize,
     Mkdir,
     Select(bool),
     Filter(usize),
@@ -458,6 +460,8 @@ enum OptionItem {
     Language,
     Keys,
     Shell,
+    Font,
+    FontSize,
     Colors,
     Help,
     Quit,
@@ -477,6 +481,8 @@ enum MenuPurpose {
     Options(Vec<OptionItem>),
     /// The setting each item stands for; `None` asks for one.
     Shells(Vec<Option<String>>),
+    /// Font families; empty for the automatic choice.
+    Fonts(Vec<String>),
     Styles,
     Palettes,
     Languages,
@@ -602,6 +608,8 @@ pub struct App {
     key_bar_y: u16,
     /// Modifiers the frontend sees held: the key bar shows their keys.
     held: Mods,
+    /// Families for F9 → Font (a frontend that draws its own text).
+    font_families: Vec<String>,
     last_click: Option<(Instant, usize, usize)>,
     config_path: Option<PathBuf>,
     /// Settings as loaded (views, highlighting, favorites…).
@@ -695,6 +703,7 @@ impl App {
             key_bar: Vec::new(),
             key_bar_y: 0,
             held: Mods::NONE,
+            font_families: Vec::new(),
             last_click: None,
             config_path: options.config_path,
             config,
@@ -2664,6 +2673,10 @@ impl App {
                 self.on_shell_input(text);
                 return None;
             }
+            InputPurpose::FontSize => {
+                self.on_font_size_input(text);
+                return None;
+            }
             InputPurpose::Filter(side) => {
                 // An empty filter switches it off.
                 self.panels[side].set_filter(text);
@@ -2734,6 +2747,7 @@ impl App {
             InputPurpose::Filter(_)
             | InputPurpose::Color(_)
             | InputPurpose::Shell
+            | InputPurpose::FontSize
             | InputPurpose::Secret(_)
             | InputPurpose::Connect(_)
             | InputPurpose::ConflictRename { .. }
@@ -2969,6 +2983,8 @@ impl App {
                 self.layers.push(Layer::Menu(menu, MenuPurpose::Keymaps));
             }
             Some(OptionItem::Shell) => self.shell_menu(),
+            Some(OptionItem::Font) => self.font_menu(),
+            Some(OptionItem::FontSize) => self.font_size_dialog(),
             Some(OptionItem::Find) => self.find_form(),
             Some(OptionItem::Compare) => self.compare_form(),
             Some(OptionItem::UserMenu) => self.user_menu(),
@@ -3005,9 +3021,16 @@ impl App {
             (OptionItem::Language, "Jazyk · Language", self.config.language.label().to_string()),
             (OptionItem::Keys, t!("Klávesy", "Keys"), self.keymap.profile.label().to_string()),
             (OptionItem::Shell, t!("Shell", "Shell"), self.shell_label()),
+            (OptionItem::Font, t!("Písmo", "Font"), self.font_label()),
+            (OptionItem::FontSize, t!("Velikost písma", "Font size"), self.font_size_label()),
             (OptionItem::Help, t!("Nápověda", "Help"), self.keymap.hint(KeyAction::Help)),
             (OptionItem::Quit, t!("Konec", "Quit"), self.keymap.hint(KeyAction::Quit)),
         ];
+        let font = self.font_offered();
+        let entries: Vec<_> = entries
+            .into_iter()
+            .filter(|(item, ..)| font || !matches!(item, OptionItem::Font | OptionItem::FontSize))
+            .collect();
         let items = entries.iter().map(|(_, label, hint)| MenuItem::new(*label, hint.clone())).collect();
         let actions = entries.iter().map(|(item, ..)| *item).collect();
         let menu = Menu::new(t!("Nastavení", "Options"), items);
@@ -3098,6 +3121,7 @@ impl App {
             MenuPurpose::Options(actions) => return self.on_option(actions.get(index).copied()),
             MenuPurpose::Colors => self.on_colors_menu(index),
             MenuPurpose::Shells(values) => self.on_shell_menu(values.get(index)),
+            MenuPurpose::Fonts(values) => self.on_font_menu(values.get(index)),
             MenuPurpose::Styles
             | MenuPurpose::Palettes
             | MenuPurpose::Icons
@@ -3343,6 +3367,7 @@ fn current_user() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::FontSettings;
     use crate::keys::Mods;
 
     #[test]
@@ -4028,6 +4053,53 @@ edit = "vim %s -- %d"
         app.on_shell_input("");
         assert_eq!(Config::load(&config_path).shell, "");
         assert!(app.shell_label().starts_with("automaticky"));
+    }
+
+    /// F9 → Písmo, Velikost písma, Ctrl+=: only where the frontend lists
+    /// families; everything lands in `[font]`.
+    #[test]
+    fn choosing_the_font() {
+        let dir = fixture();
+        let config = tempfile::tempdir().unwrap();
+        let config_path = config.path().join("config.toml");
+        let mut app = App::new(Options {
+            left: dir.path().to_path_buf(),
+            right: dir.path().to_path_buf(),
+            config_path: Some(config_path.clone()),
+            waker: None,
+        });
+        settle(&mut app);
+        let options = |app: &mut App| {
+            app.layers.clear();
+            app.panel_action(KeyAction::Options, Key::plain(KeyCode::F(9)));
+            screen(app)
+        };
+        assert!(!options(&mut app).contains("Písmo"), "a terminal draws its own font");
+        app.set_font_families(vec!["DejaVu Sans Mono".into(), "Fira Code".into()]);
+        let text = options(&mut app);
+        assert!(text.contains("Písmo") && text.contains("automaticky") && text.contains("14 (Ctrl+="), "{text}");
+        app.layers.clear();
+        app.font_menu();
+        let Some(Layer::Menu(_, MenuPurpose::Fonts(values))) = app.layers.pop() else { panic!("no font menu") };
+        assert_eq!(values, ["", "DejaVu Sans Mono", "Fira Code"]);
+        app.on_font_menu(values.get(2));
+        assert_eq!(Config::load(&config_path).font.family, "Fira Code");
+        // The size, with a decimal comma and a line height; nonsense is refused.
+        app.on_font_size_input("13,5 1,4");
+        let font = Config::load(&config_path).font;
+        assert!((font.size - 13.5).abs() < 1e-6 && (font.line_height - 1.4).abs() < 1e-6, "{font:?}");
+        app.on_font_size_input("200");
+        assert!(screen(&mut app).contains("není velikost"));
+        assert!((app.font().size - 13.5).abs() < 1e-6);
+        app.layers.clear();
+        // Ctrl+= in the window: whole points, within the limits.
+        app.zoom_font(1.0);
+        assert!((Config::load(&config_path).font.size - 15.0).abs() < 1e-6);
+        app.zoom_font(-100.0);
+        assert!((app.font().size - FontSettings::MIN_SIZE).abs() < 1e-6);
+        // Automatic again leaves no family in the file.
+        app.on_font_menu(values.first());
+        assert!(!std::fs::read_to_string(&config_path).unwrap().contains("family"));
     }
 
     /// F9 → Upravit barvy: a color changes at once, is saved for its

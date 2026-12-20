@@ -230,6 +230,11 @@ shell = ""                            # prázdné = $SHELL, na Windows PowerShel
 icons = "simple"                      # off | simple | nerd
 favorites = ["/home/uzivatel/projekty", "/mnt/c/Users"]
 
+[font]                                # jen okno (nearmc-desktop); F9 → Písmo, Ctrl+= / Ctrl+-
+family = "JetBrains Mono"             # bez family první z Cascadia Mono, Consolas, Menlo…
+size = 14                             # body, krát měřítko displeje
+line_height = 1.25
+
 [[views]]                             # 10 režimů, pořadí = Ctrl+1 … Ctrl+0
 name = "Plný"
 columns = "N,S,D,T"                   # N název, S velikost, D datum, T čas,

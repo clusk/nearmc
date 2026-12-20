@@ -67,7 +67,33 @@ pub struct Association {
     pub edit: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// `[font]`: the window's font (the terminal has its own).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FontSettings {
+    /// A monospace family; empty for the first installed of Cascadia Mono,
+    /// Consolas, Menlo, DejaVu Sans Mono…
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub family: String,
+    /// Points (logical pixels), times the display's scale.
+    pub size: f32,
+    /// Line height as a multiple of the size.
+    pub line_height: f32,
+}
+
+impl FontSettings {
+    pub const DEFAULT_SIZE: f32 = 14.0;
+    pub const MIN_SIZE: f32 = 6.0;
+    pub const MAX_SIZE: f32 = 72.0;
+}
+
+impl Default for FontSettings {
+    fn default() -> Self {
+        Self { family: String::new(), size: Self::DEFAULT_SIZE, line_height: 1.25 }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     /// `auto` (from `LANG`), `cs` or `en`.
@@ -81,6 +107,7 @@ pub struct Config {
     pub shell: String,
     /// The window slides lists by a few rows instead of jumping.
     pub smooth_scroll: bool,
+    pub font: FontSettings,
     pub style: LineStyle,
     pub palette: PaletteKind,
     /// Icons in front of names: `off`, `simple` (any font) or `nerd`
@@ -113,6 +140,7 @@ impl Default for Config {
             keymap: Profile::default(),
             shell: String::new(),
             smooth_scroll: true,
+            font: FontSettings::default(),
             style: LineStyle::default(),
             palette: PaletteKind::default(),
             icons: IconSet::Off,

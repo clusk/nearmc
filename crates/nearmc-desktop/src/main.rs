@@ -135,6 +135,18 @@ impl Clipboard {
     }
 }
 
+/// Ctrl+= (or Ctrl++) a point bigger, Ctrl+- smaller.
+fn zoom_key(key: Key) -> Option<f32> {
+    if !key.mods.ctrl || key.mods.alt {
+        return None;
+    }
+    match key.code {
+        KeyCode::Char('=' | '+') => Some(1.0),
+        KeyCode::Char('-') => Some(-1.0),
+        _ => None,
+    }
+}
+
 /// Copy: Ctrl+Shift+C or Ctrl+Ins.
 fn is_copy(key: Key) -> bool {
     let m = key.mods;
@@ -222,8 +234,68 @@ impl Desktop {
         console.start(&left);
         app.shell_setting().clone_into(&mut self.shell_setting);
         self.console = Some(console);
+        let mut app = app;
+        app.set_font_families(nearmc_desktop::font::monospace_families());
         self.app = Some(app);
+        self.apply_font();
         self.resize_console();
+    }
+
+    /// `[font]` from the settings, when it differs from what is drawn.
+    fn apply_font(&mut self) {
+        let (Some(app), Some(s)) = (&self.app, &mut self.surface) else { return };
+        let settings = app.font();
+        let family = settings.family.trim();
+        let wanted = FontConfig {
+            family: if family.is_empty() { FontConfig::default().family } else { family.to_string() },
+            size: settings.size,
+            line_height: settings.line_height,
+        };
+        if *s.renderer.font() == wanted {
+            return;
+        }
+        let scale = s.renderer.scale();
+        s.renderer.set_font(wanted, scale);
+        self.resize_console();
+        self.redraw();
+    }
+
+    /// The wheel: scrolling, with Ctrl the font size. Touchpads send pixels:
+    /// they add up to whole steps of a row.
+    fn wheel_moved(&mut self, delta: MouseScrollDelta, event_loop: &ActiveEventLoop) {
+        let row = self.surface.as_ref().map_or(20.0, |s| s.renderer.metrics().height);
+        #[allow(clippy::cast_possible_truncation, reason = "a scroll step")]
+        let lines = match delta {
+            MouseScrollDelta::LineDelta(_, y) => y,
+            MouseScrollDelta::PixelDelta(p) => (p.y / f64::from(row)) as f32,
+        };
+        self.wheel += lines;
+        let steps = self.wheel.trunc();
+        if steps == 0.0 {
+            return;
+        }
+        self.wheel -= steps;
+        if self.modifiers.control_key() {
+            self.zoom(steps.clamp(-4.0, 4.0));
+            return;
+        }
+        if self.console_shown {
+            self.console_wheel(steps);
+            return;
+        }
+        let kind = if steps > 0.0 { MouseKind::ScrollUp } else { MouseKind::ScrollDown };
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a few steps")]
+        for _ in 0..(steps.abs() as u32).min(10) {
+            self.mouse(kind, event_loop);
+        }
+    }
+
+    /// Ctrl+= / Ctrl+- / Ctrl+wheel: a bigger or smaller font, kept.
+    fn zoom(&mut self, steps: f32) {
+        if let Some(app) = &mut self.app {
+            app.zoom_font(steps);
+        }
+        self.apply_font();
     }
 
     /// The window's grid in cells.
@@ -463,6 +535,8 @@ impl ApplicationHandler for Desktop {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.pump_console();
+        // F9 → Font changes the settings; the window follows.
+        self.apply_font();
         let Some(app) = &mut self.app else { return };
         let changed = app.poll();
         let next = app.next_refresh().map_or(Instant::now() + POLL, |at| at.min(Instant::now() + POLL));
@@ -487,7 +561,7 @@ impl ApplicationHandler for Desktop {
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 if let Some(s) = &mut self.surface {
                     #[allow(clippy::cast_possible_truncation, reason = "display scales are small")]
-                    s.renderer.set_font(FontConfig::default(), scale_factor as f32);
+                    s.renderer.set_font(s.renderer.font().clone(), scale_factor as f32);
                 }
                 self.resize_console();
                 self.redraw();
@@ -503,6 +577,10 @@ impl ApplicationHandler for Desktop {
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let Some(key) = input::translate(&event, self.modifiers) else { return };
+                if let Some(steps) = zoom_key(key) {
+                    self.zoom(steps);
+                    return;
+                }
                 if self.console_shown {
                     self.console_key(key);
                     return;
@@ -546,30 +624,7 @@ impl ApplicationHandler for Desktop {
                 };
                 self.mouse(kind, event_loop);
             }
-            WindowEvent::MouseWheel { delta, .. } => {
-                // Touchpads send pixels: they add up to whole steps of a row.
-                let row = self.surface.as_ref().map_or(20.0, |s| s.renderer.metrics().height);
-                #[allow(clippy::cast_possible_truncation, reason = "a scroll step")]
-                let lines = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => y,
-                    MouseScrollDelta::PixelDelta(p) => (p.y / f64::from(row)) as f32,
-                };
-                self.wheel += lines;
-                let steps = self.wheel.trunc();
-                if steps == 0.0 {
-                    return;
-                }
-                self.wheel -= steps;
-                if self.console_shown {
-                    self.console_wheel(steps);
-                    return;
-                }
-                let kind = if steps > 0.0 { MouseKind::ScrollUp } else { MouseKind::ScrollDown };
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a few steps")]
-                for _ in 0..(steps.abs() as u32).min(10) {
-                    self.mouse(kind, event_loop);
-                }
-            }
+            WindowEvent::MouseWheel { delta, .. } => self.wheel_moved(delta, event_loop),
             WindowEvent::RedrawRequested => self.render(),
             _ => {}
         }
