@@ -32,6 +32,7 @@ mod colors;
 mod compare;
 mod find;
 mod remote;
+mod shell;
 mod sides;
 mod usermenu;
 mod viewer;
@@ -112,6 +113,8 @@ enum InputPurpose {
     Filter(usize),
     /// A palette color (index into `Palette::ROLES`).
     Color(usize),
+    /// F9 → Shell → Other…
+    Shell,
     /// Shift+F4: a new file for the editor.
     NewFile,
     /// Alt+F8/F5 in the viewer.
@@ -450,6 +453,7 @@ enum OptionItem {
     Icons,
     Language,
     Keys,
+    Shell,
     Colors,
     Help,
     Quit,
@@ -467,6 +471,8 @@ enum MenuPurpose {
     /// F12: running jobs.
     Jobs(Vec<u64>),
     Options(Vec<OptionItem>),
+    /// The setting each item stands for; `None` asks for one.
+    Shells(Vec<Option<String>>),
     Styles,
     Palettes,
     Languages,
@@ -2647,6 +2653,10 @@ impl App {
                 self.on_color_input(role, text);
                 return None;
             }
+            InputPurpose::Shell => {
+                self.on_shell_input(text);
+                return None;
+            }
             InputPurpose::Filter(side) => {
                 // An empty filter switches it off.
                 self.panels[side].set_filter(text);
@@ -2716,6 +2726,7 @@ impl App {
             }
             InputPurpose::Filter(_)
             | InputPurpose::Color(_)
+            | InputPurpose::Shell
             | InputPurpose::Secret(_)
             | InputPurpose::Connect(_)
             | InputPurpose::ConflictRename { .. }
@@ -2950,6 +2961,7 @@ impl App {
                 let menu = Menu::new(t!("Klávesy", "Keys"), items).with_selected(current);
                 self.layers.push(Layer::Menu(menu, MenuPurpose::Keymaps));
             }
+            Some(OptionItem::Shell) => self.shell_menu(),
             Some(OptionItem::Find) => self.find_form(),
             Some(OptionItem::Compare) => self.compare_form(),
             Some(OptionItem::UserMenu) => self.user_menu(),
@@ -2985,6 +2997,7 @@ impl App {
             (OptionItem::Icons, t!("Ikony", "Icons"), self.theme.icons.label().to_string()),
             (OptionItem::Language, "Jazyk · Language", self.config.language.label().to_string()),
             (OptionItem::Keys, t!("Klávesy", "Keys"), self.keymap.profile.label().to_string()),
+            (OptionItem::Shell, t!("Shell", "Shell"), self.shell_label()),
             (OptionItem::Help, t!("Nápověda", "Help"), self.keymap.hint(KeyAction::Help)),
             (OptionItem::Quit, t!("Konec", "Quit"), self.keymap.hint(KeyAction::Quit)),
         ];
@@ -3077,6 +3090,7 @@ impl App {
             }
             MenuPurpose::Options(actions) => return self.on_option(actions.get(index).copied()),
             MenuPurpose::Colors => self.on_colors_menu(index),
+            MenuPurpose::Shells(values) => self.on_shell_menu(values.get(index)),
             MenuPurpose::Styles
             | MenuPurpose::Palettes
             | MenuPurpose::Icons
@@ -3923,6 +3937,45 @@ edit = "vim %s -- %d"
         assert_eq!(Config::load(&config_path).keys.len(), 3, "[keys] are kept");
         press(&mut app, KeyCode::Char('r'), Mods::ALT);
         assert_eq!(app.quick.as_deref(), Some("r"));
+    }
+
+    /// F9 → Shell: the installed shells, automatic first, and one typed in;
+    /// a program nearmc cannot follow is refused.
+    #[test]
+    fn choosing_the_shell() {
+        let dir = fixture();
+        let config = tempfile::tempdir().unwrap();
+        let config_path = config.path().join("config.toml");
+        let mut app = App::new(Options {
+            left: dir.path().to_path_buf(),
+            right: dir.path().to_path_buf(),
+            config_path: Some(config_path.clone()),
+            waker: None,
+        });
+        settle(&mut app);
+        assert_eq!(app.shell(), nearmc_shell::default_program());
+        app.shell_menu();
+        assert!(screen(&mut app).contains("Automaticky") && screen(&mut app).contains("Jiný…"));
+        let Some(Layer::Menu(_, MenuPurpose::Shells(values))) = app.layers.pop() else { panic!("no shell menu") };
+        assert_eq!(values.first(), Some(&Some(String::new())));
+        if let Some(Some(first)) = values.get(1) {
+            app.on_shell_menu(values.get(1));
+            assert_eq!(&Config::load(&config_path).shell, first);
+            assert_eq!(app.shell(), PathBuf::from(first));
+        }
+        // Other…: a program it cannot follow is refused, the setting stays.
+        app.on_shell_menu(values.last());
+        assert!(matches!(app.layers.last(), Some(Layer::Input(_, InputPurpose::Shell))));
+        app.layers.pop();
+        let before = app.config.shell.clone();
+        app.on_shell_input("no-such-shell-here");
+        assert!(screen(&mut app).contains("neumí sledovat"));
+        assert_eq!(app.config.shell, before);
+        app.layers.clear();
+        // Empty: automatic again.
+        app.on_shell_input("");
+        assert_eq!(Config::load(&config_path).shell, "");
+        assert!(app.shell_label().starts_with("automaticky"));
     }
 
     /// F9 → Upravit barvy: a color changes at once, is saved for its

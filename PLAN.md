@@ -548,7 +548,7 @@ Fáze 8 je hotová.
 - [x] `nearmc-shell` umí na Windows PowerShell (7, jinak 5) a cmd: značka výzvy prochází přes ConPTY (jde dřív než text kolem ní), konec procesu se pozná i bez zavřeného výstupu.
 - [x] F4 bez `$EDITOR`: na Windows Poznámkový blok, jinde mcedit nebo nano v terminálu okna.
 - [x] Výběr textu v terminálu myší (tažení, dvojklik slovo, trojklik řádek), kopírování `Ctrl+Shift+C`, `Ctrl+Ins` a `Ctrl+C` při výběru, vkládání `Ctrl+Shift+V`, `Shift+Ins`, pravým tlačítkem (bez výběru) a prostředním. Programům, které chtějí myš (mc, htop), jdou kliky jim; výběr pak se `Shift`. V panelech `Ctrl+V` a `Shift+Ins` vkládají do příkazové řádky.
-- [ ] Volba shellu v nastavení.
+- [x] Volba shellu: `shell` v config.toml a F9 → Shell (nalezené shelly, „Jiný…“). Platí pro okno i terminál a změna platí hned.
 - [ ] Plynulé scrollování, držené modifikátory pro KeyBar, nastavení písma, binárky v Releases.
 
 ### Fáze 10: Editor a pluginy

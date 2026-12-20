@@ -38,13 +38,23 @@ pub struct Visit {
 }
 
 impl Shell {
-    /// Starts `$SHELL` in `cwd` right away, so that the first command does
+    /// Starts `program` in `cwd` right away, so that the first command does
     /// not wait for its start-up files.
-    pub fn new(cwd: &Path, waker: Option<Waker>) -> Self {
-        let program = PathBuf::from(std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into()));
+    pub fn new(program: PathBuf, cwd: &Path, waker: Option<Waker>) -> Self {
         let mut shell = Self { program, session: None, pending: Vec::new(), waker, broken: false };
         shell.ensure(cwd);
         shell
+    }
+
+    /// Another shell from the settings: the running one ends, the new one
+    /// starts when it is needed.
+    pub fn set_program(&mut self, program: PathBuf) {
+        if program != self.program {
+            self.program = program;
+            self.session = None;
+            self.pending.clear();
+            self.broken = false;
+        }
     }
 
     /// The persistent shell can run commands (else: one `$SHELL -c` each).

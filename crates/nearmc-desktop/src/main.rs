@@ -90,6 +90,8 @@ struct Desktop {
     /// The shell and its screen; shown instead of the panels when `console_shown`.
     console: Option<Console>,
     console_shown: bool,
+    /// The `shell` setting the console was started with.
+    shell_setting: String,
     clipboard: Clipboard,
     /// The left button is down (a selection or a program's drag).
     left_down: bool,
@@ -153,6 +155,7 @@ impl Desktop {
             buffer: Buffer::empty(Rect::new(0, 0, 1, 1)),
             console: None,
             console_shown: false,
+            shell_setting: String::new(),
             clipboard: Clipboard::default(),
             left_down: false,
             last_click: None,
@@ -197,13 +200,15 @@ impl Desktop {
         let waker: nearmc_app::Waker = Arc::new(move || {
             let _ = proxy.send_event(());
         });
+        let app = App::new(Options { left: left.clone(), right, config_path, waker: Some(Arc::clone(&waker)) });
         // The shell starts right away, so that the first command does not
         // wait for its start-up files.
-        let mut console = Console::new(nearmc_shell::default_program(), self.grid(), Some(Arc::clone(&waker)));
+        let mut console = Console::new(app.shell(), self.grid(), Some(waker));
         console.start(&left);
+        app.shell_setting().clone_into(&mut self.shell_setting);
         self.console = Some(console);
+        self.app = Some(app);
         self.resize_console();
-        self.app = Some(App::new(Options { left, right, config_path, waker: Some(waker) }));
     }
 
     /// The window's grid in cells.
@@ -225,6 +230,11 @@ impl Desktop {
     /// Takes in the shell's output; a finished command brings the panels back.
     fn pump_console(&mut self) {
         let (Some(console), Some(app)) = (&mut self.console, &mut self.app) else { return };
+        // F9 → Shell: the new one starts in the active panel's folder.
+        if app.shell_setting() != self.shell_setting {
+            app.shell_setting().clone_into(&mut self.shell_setting);
+            console.set_program(app.shell(), Some(&app.panel(app.active_side()).path.clone()));
+        }
         let pumped = console.pump();
         let mut redraw = pumped.changed && self.console_shown;
         if let Some(cwd) = pumped.finished

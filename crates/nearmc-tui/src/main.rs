@@ -103,14 +103,24 @@ fn run(
     let woken = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&woken);
     let waker: Arc<dyn Fn() + Send + Sync> = Arc::new(move || flag.store(true, Ordering::Relaxed));
+    let shell_waker = Arc::clone(&waker);
+    let mut app = App::new(Options { left, right, config_path, waker: Some(waker) });
     // The shell starts at once, so the first command need not wait for it.
     #[cfg(unix)]
-    let mut shell = shell::Shell::new(&left, Some(Arc::clone(&waker)));
+    let mut shell = shell::Shell::new(app.shell(), &app.panel(0).path.clone(), Some(shell_waker));
+    #[cfg(not(unix))]
+    drop(shell_waker);
     #[cfg(not(unix))]
     let mut shell = ();
-    let mut app = App::new(Options { left, right, config_path, waker: Some(waker) });
+    let mut shell_setting = app.shell_setting().to_owned();
     let mut dirty = true;
     loop {
+        // F9 → Shell: the next command runs in the new one.
+        if app.shell_setting() != shell_setting {
+            app.shell_setting().clone_into(&mut shell_setting);
+            #[cfg(unix)]
+            shell.set_program(app.shell());
+        }
         #[cfg(unix)]
         shell.poll();
         if woken.swap(false, Ordering::Relaxed) | app.poll() {

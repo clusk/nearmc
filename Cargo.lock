@@ -2460,6 +2460,7 @@ dependencies = [
  "nearmc-core",
  "nearmc-find",
  "nearmc-net",
+ "nearmc-shell",
  "nearmc-ui",
  "nearmc-vfs",
  "nearmc-viewer",

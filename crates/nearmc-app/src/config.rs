@@ -74,6 +74,11 @@ pub struct Config {
     pub language: LanguageSetting,
     /// Keys in the panels: `far` or `mc`, changed by `[keys]`.
     pub keymap: Profile,
+    /// The shell for commands and the user screen (Ctrl+O): a program name
+    /// (`zsh`, `pwsh`, `cmd`) or a path; empty for the system's (`$SHELL`,
+    /// on Windows PowerShell).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub shell: String,
     pub style: LineStyle,
     pub palette: PaletteKind,
     /// Icons in front of names: `off`, `simple` (any font) or `nerd`
@@ -104,6 +109,7 @@ impl Default for Config {
         Self {
             language: LanguageSetting::default(),
             keymap: Profile::default(),
+            shell: String::new(),
             style: LineStyle::default(),
             palette: PaletteKind::default(),
             icons: IconSet::Off,

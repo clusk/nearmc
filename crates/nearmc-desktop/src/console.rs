@@ -54,6 +54,24 @@ impl Console {
         }
     }
 
+    /// Another shell from the settings: the running one ends, the new one
+    /// starts when it is needed (at once if `cwd` is given).
+    pub fn set_program(&mut self, program: PathBuf, cwd: Option<&Path>) {
+        if program == self.program {
+            return;
+        }
+        self.program = program;
+        self.session = None;
+        self.queue.clear();
+        self.running = false;
+        self.broken = None;
+        // The old shell's screen stays as it was; the new one starts below.
+        self.terminal.advance(b"\r\n");
+        if let Some(cwd) = cwd {
+            self.start(cwd);
+        }
+    }
+
     /// Starts the shell in `cwd` unless it runs already. A folder the shell
     /// cannot enter does not cost the shell: it starts in the home folder.
     pub fn start(&mut self, cwd: &Path) {
@@ -279,5 +297,8 @@ mod tests {
         let mut console = Console::new(PathBuf::from("/usr/bin/fish"), (80, 24), None);
         console.start(Path::new("/"));
         assert!(console.broken().is_some_and(|b| b.contains("fish")));
+        // Another shell from the settings starts over.
+        console.set_program(nearmc_shell::default_program(), None);
+        assert_eq!(console.broken(), None);
     }
 }

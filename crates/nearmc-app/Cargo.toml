@@ -14,6 +14,7 @@ nearmc-ui.workspace = true
 nearmc-vfs.workspace = true
 nearmc-net.workspace = true
 nearmc-viewer.workspace = true
+nearmc-shell.workspace = true
 
 serde.workspace = true
 toml.workspace = true

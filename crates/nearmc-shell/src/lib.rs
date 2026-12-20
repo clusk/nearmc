@@ -290,20 +290,89 @@ pub fn default_program() -> PathBuf {
     if !cfg!(windows) {
         return PathBuf::from(std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into()));
     }
-    let on_path = |name: &str| {
-        std::env::var_os("PATH")
-            .and_then(|paths| std::env::split_paths(&paths).map(|dir| dir.join(name)).find(|p| p.is_file()))
+    windows_shells().into_iter().next().unwrap_or_else(|| PathBuf::from("cmd.exe"))
+}
+
+/// The shell a setting names: empty for [`default_program`], a path, or a
+/// program name looked up on `PATH` (`pwsh`, `zsh`).
+#[must_use]
+pub fn resolve(setting: &str) -> PathBuf {
+    let setting = setting.trim();
+    if setting.is_empty() {
+        return default_program();
+    }
+    let path = PathBuf::from(setting);
+    if path.components().count() > 1 || path.is_absolute() {
+        return path;
+    }
+    let names = if cfg!(windows) && path.extension().is_none() {
+        vec![format!("{setting}.exe"), setting.to_owned()]
+    } else {
+        vec![setting.to_owned()]
     };
+    names
+        .iter()
+        .find_map(|name| on_path(name))
+        // Windows' own shells also where `PATH` lacks them.
+        .or_else(|| {
+            let wanted = setting.to_ascii_lowercase();
+            windows_shells().into_iter().find(|p| {
+                p.file_stem()
+                    .is_some_and(|stem| stem.to_string_lossy().eq_ignore_ascii_case(wanted.trim_end_matches(".exe")))
+            })
+        })
+        .unwrap_or(path)
+}
+
+/// Shells nearmc can follow that are installed here, for a menu: from
+/// `/etc/shells` on Unix; PowerShell 7, Windows PowerShell and cmd on Windows.
+#[must_use]
+pub fn installed() -> Vec<PathBuf> {
+    let found = if cfg!(windows) {
+        windows_shells()
+    } else {
+        std::fs::read_to_string("/etc/shells")
+            .unwrap_or_default()
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with('/'))
+            .map(PathBuf::from)
+            .collect()
+    };
+    let mut seen = Vec::new();
+    found
+        .into_iter()
+        .filter(|p| ShellKind::of(p).is_some() && p.is_file())
+        // /bin/bash and /usr/bin/bash are one program where /bin links to /usr/bin.
+        .filter(|p| {
+            let real = p.canonicalize().unwrap_or_else(|_| p.clone());
+            let new = !seen.contains(&real);
+            seen.push(real);
+            new
+        })
+        .collect()
+}
+
+/// PowerShell 7, Windows PowerShell, cmd: those that exist, in that order.
+fn windows_shells() -> Vec<PathBuf> {
     let installed = |var: &str, rest: &[&str]| {
         let mut path = PathBuf::from(std::env::var_os(var)?);
         path.extend(rest);
         path.is_file().then_some(path)
     };
-    on_path("pwsh.exe")
-        .or_else(|| installed("ProgramFiles", &["PowerShell", "7", "pwsh.exe"]))
-        .or_else(|| installed("SystemRoot", &["System32", "WindowsPowerShell", "v1.0", "powershell.exe"]))
-        .or_else(|| std::env::var_os("ComSpec").map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("cmd.exe"))
+    [
+        on_path("pwsh.exe").or_else(|| installed("ProgramFiles", &["PowerShell", "7", "pwsh.exe"])),
+        installed("SystemRoot", &["System32", "WindowsPowerShell", "v1.0", "powershell.exe"]),
+        std::env::var_os("ComSpec").map(PathBuf::from).filter(|p| p.is_file()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+fn on_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os("PATH")
+        .and_then(|paths| std::env::split_paths(&paths).map(|dir| dir.join(name)).find(|p| p.is_file()))
 }
 
 /// Single quotes for POSIX shells (and zsh).
@@ -505,6 +574,22 @@ mod tests {
     #[cfg(windows)]
     fn cmd_session() {
         windows_test(Path::new(&std::env::var_os("ComSpec").unwrap()));
+    }
+
+    #[test]
+    fn shells_by_setting() {
+        assert_eq!(resolve(""), default_program());
+        assert_eq!(resolve("/opt/x/zsh"), PathBuf::from("/opt/x/zsh"));
+        assert_eq!(resolve("no-such-shell-here"), PathBuf::from("no-such-shell-here"));
+        for shell in installed() {
+            assert!(shell.is_absolute() && ShellKind::of(&shell).is_some(), "{shell:?}");
+        }
+        #[cfg(unix)]
+        if Path::new("/bin/bash").is_file() {
+            assert!(resolve("bash").is_absolute());
+        }
+        #[cfg(windows)]
+        assert!(ShellKind::of(&resolve("cmd")) == Some(ShellKind::Cmd) && resolve("cmd").is_absolute());
     }
 
     #[test]
