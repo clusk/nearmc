@@ -4,10 +4,12 @@
 
 pub mod atlas;
 pub mod boxes;
+pub mod console;
 pub mod font;
 pub mod gpu;
 pub mod input;
 pub mod renderer;
+pub mod terminal;
 
 pub use font::{CellMetrics, FontConfig};
 pub use renderer::{Frame, GridRenderer};

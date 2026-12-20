@@ -1,6 +1,7 @@
 //! Finds nearmc's prompt markers in the shell's output stream.
 //!
-//! The prompt hook prints `ESC ] 6973 ; <status> ; <cwd> BEL` before every
+//! The prompt hook prints `ESC ] 6973 ; <status> ; <cwd> BEL` (or `ESC \`,
+//! the other string terminator: cmd's prompt cannot print BEL) before every
 //! prompt. A private OSC number keeps it apart from the markers terminals and
 //! prompt themes use themselves (OSC 7, OSC 133), and from nested shells.
 
@@ -42,13 +43,13 @@ impl Scanner {
             };
             output.extend_from_slice(&rest[..start]);
             let payload = &rest[start + MARKER.len()..];
-            match payload.iter().position(|&b| b == BEL) {
-                Some(end) => {
+            match terminator(payload) {
+                Some((end, len)) => {
                     if !output.is_empty() {
                         pieces.push(Piece::Output(std::mem::take(&mut output)));
                     }
                     pieces.push(Piece::Marker(payload[..end].to_vec()));
-                    rest = &payload[end + 1..];
+                    rest = &payload[end + len..];
                 }
                 None if payload.len() > MAX_PAYLOAD => {
                     // Not ours after all.
@@ -66,6 +67,15 @@ impl Scanner {
         }
         pieces
     }
+}
+
+/// Where the payload ends and how long its terminator is: BEL or `ESC \\`.
+fn terminator(payload: &[u8]) -> Option<(usize, usize)> {
+    payload.iter().enumerate().find_map(|(i, &b)| match b {
+        BEL => Some((i, 1)),
+        0x1b if payload.get(i + 1) == Some(&b'\\') => Some((i, 2)),
+        _ => None,
+    })
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -116,6 +126,14 @@ mod tests {
         // The trailing ESC could start a marker: it waits for more.
         assert_eq!(pieces, vec![Piece::Output(stream[..stream.len() - 1].to_vec())]);
         assert_eq!(scanner.feed(b"[0m"), vec![Piece::Output(b"\x1b[0m".to_vec())]);
+    }
+
+    #[test]
+    fn string_terminator_ends_a_marker_too() {
+        assert_eq!(
+            all(&[b"\x1b]6973;0;C:\\Users\x1b", b"\\C:\\Users>"]),
+            vec![Piece::Marker(b"0;C:\\Users".to_vec()), Piece::Output(b"C:\\Users>".to_vec())]
+        );
     }
 
     #[test]

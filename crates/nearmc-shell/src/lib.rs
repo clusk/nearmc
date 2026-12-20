@@ -54,7 +54,7 @@ pub struct Session {
 }
 
 impl Session {
-    /// Starts `program` (bash or zsh) in `cwd` on a terminal of `size`
+    /// Starts `program` (bash, zsh, PowerShell or cmd) in `cwd` on a terminal of `size`
     /// (columns, rows).
     ///
     /// # Errors
@@ -62,8 +62,8 @@ impl Session {
     pub fn spawn(program: &Path, cwd: &Path, size: (u16, u16), waker: Option<Waker>) -> Result<Self> {
         let Some(kind) = ShellKind::of(program) else {
             bail!(tf!(
-                "{} neumí nearmc sledovat (podporované: bash, zsh)",
-                "nearmc cannot follow {} (supported: bash, zsh)",
+                "{} neumí nearmc sledovat (podporované: bash, zsh, PowerShell, cmd)",
+                "nearmc cannot follow {} (supported: bash, zsh, PowerShell, cmd)",
                 program.display()
             ));
         };
@@ -141,13 +141,12 @@ impl Session {
     }
 
     /// Runs `command` as if typed at the prompt. A half-typed line is
-    /// cleared first (end of line, erase to its start: emacs keys, the
-    /// default of bash and zsh).
+    /// cleared first ([`ShellKind::clear_line`]).
     ///
     /// # Errors
     /// When the pseudo-terminal is gone.
     pub fn run(&mut self, command: &str) -> std::io::Result<()> {
-        let clear = if self.typed && self.is_idle() { "\x05\x15" } else { "" };
+        let clear = if self.typed && self.is_idle() { self.kind.clear_line() } else { "" };
         self.write(format!("{clear}{command}\r").as_bytes())
     }
 
@@ -157,7 +156,7 @@ impl Session {
     /// # Errors
     /// When the pseudo-terminal is gone.
     pub fn cd(&mut self, dir: &Path) -> std::io::Result<()> {
-        self.run(&format!(" cd -- {}", quote(&dir.to_string_lossy())))
+        self.run(&self.kind.cd_command(&dir.to_string_lossy()))
     }
 
     /// The terminal changed size: the shell and its programs should know.
@@ -167,15 +166,17 @@ impl Session {
 
     /// The next event, if one is waiting.
     pub fn try_event(&mut self) -> Option<Event> {
-        let event = self.events.try_recv().ok()?;
-        Some(self.note(event))
+        match self.events.try_recv() {
+            Ok(event) => Some(self.note(event)),
+            Err(_) => self.ended(),
+        }
     }
 
     /// The next event, waiting at most `timeout`.
     pub fn next_event(&mut self, timeout: Duration) -> Option<Event> {
         match self.events.recv_timeout(timeout) {
             Ok(event) => Some(self.note(event)),
-            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Timeout) => self.ended(),
             Err(RecvTimeoutError::Disconnected) => (!self.exited).then(|| self.note(Event::Exited)),
         }
     }
@@ -193,6 +194,13 @@ impl Session {
             }
         }
         self.is_idle()
+    }
+
+    /// `Exited` once the process is gone even if its output stays open:
+    /// `ConPTY` keeps the pipe until the pseudo console is closed.
+    fn ended(&mut self) -> Option<Event> {
+        let gone = !self.exited && matches!(self.child.try_wait(), Ok(Some(_)));
+        gone.then(|| self.note(Event::Exited))
     }
 
     fn note(&mut self, event: Event) -> Event {
@@ -273,6 +281,29 @@ fn path_from_bytes(bytes: &[u8]) -> PathBuf {
 #[cfg(not(unix))]
 fn path_from_bytes(bytes: &[u8]) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
+}
+
+/// The user's shell: `$SHELL` on Unix; on Windows PowerShell 7 if it is
+/// installed, else Windows PowerShell, else `%ComSpec%` (cmd).
+#[must_use]
+pub fn default_program() -> PathBuf {
+    if !cfg!(windows) {
+        return PathBuf::from(std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into()));
+    }
+    let on_path = |name: &str| {
+        std::env::var_os("PATH")
+            .and_then(|paths| std::env::split_paths(&paths).map(|dir| dir.join(name)).find(|p| p.is_file()))
+    };
+    let installed = |var: &str, rest: &[&str]| {
+        let mut path = PathBuf::from(std::env::var_os(var)?);
+        path.extend(rest);
+        path.is_file().then_some(path)
+    };
+    on_path("pwsh.exe")
+        .or_else(|| installed("ProgramFiles", &["PowerShell", "7", "pwsh.exe"]))
+        .or_else(|| installed("SystemRoot", &["System32", "WindowsPowerShell", "v1.0", "powershell.exe"]))
+        .or_else(|| std::env::var_os("ComSpec").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("cmd.exe"))
 }
 
 /// Single quotes for POSIX shells (and zsh).
@@ -406,6 +437,74 @@ mod tests {
     #[cfg(unix)]
     fn zsh_session() {
         shell_test("zsh");
+    }
+
+    /// PowerShell and cmd through `ConPTY`, which asks where the cursor is
+    /// (`ESC [6n`) before it shows anything: a terminal answers that.
+    #[cfg(windows)]
+    fn windows_test(program: &Path) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = Session::spawn(program, dir.path(), (80, 24), None).unwrap();
+        let answer = |session: &mut Session, bytes: &[u8]| {
+            if bytes.windows(4).any(|w| w == b"\x1b[6n") {
+                session.write(b"\x1b[1;1R").unwrap();
+            }
+        };
+        let wait = |session: &mut Session| {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let mut text = Vec::new();
+            while Instant::now() < deadline {
+                match session.next_event(Duration::from_millis(50)) {
+                    Some(Event::Output(bytes)) => {
+                        answer(session, &bytes);
+                        text.extend_from_slice(&bytes);
+                    }
+                    // ConPTY sends the marker at once, the text it renders
+                    // a moment later: collect that too.
+                    Some(Event::Prompt { .. } | Event::Exited) => {
+                        while let Some(event) = session.next_event(Duration::from_millis(300)) {
+                            if let Event::Output(bytes) = event {
+                                answer(session, &bytes);
+                                text.extend_from_slice(&bytes);
+                            }
+                        }
+                        return String::from_utf8_lossy(&text).into_owned();
+                    }
+                    None => {}
+                }
+            }
+            panic!("{}: no prompt: {:?}", program.display(), String::from_utf8_lossy(&text));
+        };
+        wait(&mut session);
+        let same = |a: &Path, b: &Path| a.canonicalize().unwrap() == b.canonicalize().unwrap();
+        assert!(same(session.cwd(), dir.path()), "{:?}", session.cwd());
+        session.run("echo nearmc-ok").unwrap();
+        let out = wait(&mut session);
+        assert!(out.contains("nearmc-ok"), "{out:?}");
+        let sub = dir.path().join("pod adresář");
+        std::fs::create_dir(&sub).unwrap();
+        session.cd(&sub).unwrap();
+        wait(&mut session);
+        assert!(same(session.cwd(), &sub), "{:?}", session.cwd());
+        session.run("exit").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !session.has_exited() && Instant::now() < deadline {
+            let _ = session.next_event(Duration::from_millis(50));
+        }
+        assert!(session.has_exited(), "{}", program.display());
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn powershell_session() {
+        let root = std::env::var_os("SystemRoot").unwrap();
+        windows_test(&Path::new(&root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn cmd_session() {
+        windows_test(Path::new(&std::env::var_os("ComSpec").unwrap()));
     }
 
     #[test]

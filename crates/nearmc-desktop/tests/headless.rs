@@ -19,6 +19,14 @@ fn settle(app: &mut App) {
     app.poll();
 }
 
+/// One GPU test at a time: software drivers (llvmpipe) crash when two
+/// threads set up devices at once.
+static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn gpu_lock() -> std::sync::MutexGuard<'static, ()> {
+    GPU.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn save_png(path: &Path, width: u32, height: u32, rgba: &[u8]) {
     let file = std::fs::File::create(path).unwrap();
     let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
@@ -29,6 +37,7 @@ fn save_png(path: &Path, width: u32, height: u32, rgba: &[u8]) {
 
 #[test]
 fn draws_the_panels() {
+    let _gpu = gpu_lock();
     let Some(gpu) = Gpu::new(Gpu::instance(), None) else {
         eprintln!("no adapter, skipped");
         return;
@@ -115,4 +124,53 @@ fn draws_the_panels() {
         !(p[0].abs_diff(r) < 8 && p[1].abs_diff(g) < 8 && p[2].abs_diff(b) < 8)
     });
     assert_eq!(gaps.count(), 0, "no gaps between the cells of a line");
+}
+
+/// The user screen: a real shell's output, colors included, drawn like
+/// the panels.
+#[test]
+fn draws_the_user_screen() {
+    use nearmc_desktop::console::Console;
+
+    let program = nearmc_shell::default_program();
+    if nearmc_shell::ShellKind::of(&program).is_none() {
+        eprintln!("{} cannot be followed, skipped", program.display());
+        return;
+    }
+    let _gpu = gpu_lock();
+    let Some(gpu) = Gpu::new(Gpu::instance(), None) else {
+        eprintln!("no adapter, skipped");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (cols, rows) = (80u16, 12u16);
+    let mut console = Console::new(program, (cols, rows), None);
+    console.start(dir.path());
+    // Red text by an escape sequence, in any of the shells.
+    let command = if cfg!(windows) {
+        "Write-Host -ForegroundColor Red nearmc-cervena"
+    } else {
+        "printf '\\033[31mnearmc-cervena\\033[0m\\n'"
+    };
+    console.run(command, dir.path());
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !console.screen_text().contains("nearmc-cervena") || !console.at_prompt() {
+        let _ = console.pump();
+        assert!(Instant::now() < deadline, "{}", console.screen_text());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut renderer =
+        GridRenderer::new(&gpu.device, nearmc_desktop::gpu::OFFSCREEN_FORMAT, FontConfig::default(), 1.0);
+    let m = renderer.metrics();
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let target = ((f32::from(cols) * m.width) as u32, (f32::from(rows) * m.height) as u32);
+    let mut buffer = Buffer::empty(Rect::new(0, 0, cols, rows));
+    let cursor = console.render(&mut buffer);
+    let pixels = gpu.render_offscreen(&mut renderer, &Frame { buffer: &buffer, cursor, target });
+    if let Some(path) = std::env::var_os("NEARMC_SHOT_CONSOLE") {
+        save_png(Path::new(&path), target.0, target.1, &pixels);
+    }
+    // The word is drawn in red somewhere.
+    let red = pixels.as_chunks::<4>().0.iter().any(|p| p[0] > 150 && p[1] < 100 && p[2] < 100);
+    assert!(red, "red text");
 }

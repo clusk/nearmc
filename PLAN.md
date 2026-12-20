@@ -544,7 +544,10 @@ Fáze 8 je hotová.
 - [x] Rámečky a bloky (`─│┌╔╭█▀…`) se kreslí přesně na velikost buňky a navazují bez mezer v každém písmu.
 - [x] winit okno: klávesy podle fyzických kláves (Ctrl+číslice na české klávesnici, Ctrl+písmeno na azbuce), myš, kolečko, HiDPI, probouzení z vláken na pozadí.
 - [x] Testy bez okna: vykreslení do textury a kontrola pixelů (Linux llvmpipe, Windows DX12).
-- [ ] Externí programy v okně (shell `Ctrl+O`, příkazy, externí editor a prohlížeč): zatím jen hláška.
+- [x] Zabudovaný terminál: emulátor `alacritty_terminal` nad dlouho žijícím shellem z `nearmc-shell`. `Ctrl+O` ukáže uživatelskou obrazovku, příkazy z panelů běží v ní a po skončení se vrátí panely. Výstup teče do emulátoru i při zobrazených panelech.
+- [x] `nearmc-shell` umí na Windows PowerShell (7, jinak 5) a cmd: značka výzvy prochází přes ConPTY (jde dřív než text kolem ní), konec procesu se pozná i bez zavřeného výstupu.
+- [x] F4 bez `$EDITOR`: na Windows Poznámkový blok, jinde mcedit nebo nano v terminálu okna.
+- [ ] Výběr a kopírování textu v terminálu, vkládání ze schránky, volba shellu v nastavení.
 - [ ] Plynulé scrollování, držené modifikátory pro KeyBar, nastavení písma, binárky v Releases.
 
 ### Fáze 10: Editor a pluginy

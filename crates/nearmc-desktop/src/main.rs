@@ -8,8 +8,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use nearmc_app::{App, Buffer, Config, Mouse, MouseKind, Options, Rect, Request, State};
-use nearmc_core::{t, tf};
+use nearmc_app::{App, Buffer, Config, Key, KeyCode, Mouse, MouseKind, Options, Rect, Request, State};
+use nearmc_core::t;
+use nearmc_desktop::console::Console;
 use nearmc_desktop::gpu::Gpu;
 use nearmc_desktop::{FontConfig, Frame, GridRenderer, input};
 use winit::application::ApplicationHandler;
@@ -82,6 +83,9 @@ struct Desktop {
     /// The mouse position in cells.
     pointer: (u16, u16),
     buffer: Buffer,
+    /// The shell and its screen; shown instead of the panels when `console_shown`.
+    console: Option<Console>,
+    console_shown: bool,
 }
 
 impl Desktop {
@@ -94,6 +98,8 @@ impl Desktop {
             modifiers: ModifiersState::empty(),
             pointer: (0, 0),
             buffer: Buffer::empty(Rect::new(0, 0, 1, 1)),
+            console: None,
+            console_shown: false,
         }
     }
 
@@ -135,7 +141,65 @@ impl Desktop {
         let waker: nearmc_app::Waker = Arc::new(move || {
             let _ = proxy.send_event(());
         });
+        // The shell starts right away, so that the first command does not
+        // wait for its start-up files.
+        let mut console = Console::new(nearmc_shell::default_program(), self.grid(), Some(Arc::clone(&waker)));
+        console.start(&left);
+        self.console = Some(console);
+        self.resize_console();
         self.app = Some(App::new(Options { left, right, config_path, waker: Some(waker) }));
+    }
+
+    /// The window's grid in cells.
+    fn grid(&self) -> (u16, u16) {
+        self.surface.as_ref().map_or((80, 24), |s| s.renderer.grid((s.config.width, s.config.height)))
+    }
+
+    fn resize_console(&mut self) {
+        let (cols, rows) = self.grid();
+        let Some(s) = &self.surface else { return };
+        let m = s.renderer.metrics();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "cell sizes in pixels")]
+        let cell_px = (m.width as u16, m.height as u16);
+        if let Some(console) = &mut self.console {
+            console.resize(cols, rows, cell_px);
+        }
+    }
+
+    /// Takes in the shell's output; a finished command brings the panels back.
+    fn pump_console(&mut self) {
+        let (Some(console), Some(app)) = (&mut self.console, &mut self.app) else { return };
+        let pumped = console.pump();
+        let mut redraw = pumped.changed && self.console_shown;
+        if let Some(cwd) = pumped.finished
+            && self.console_shown
+        {
+            self.console_shown = false;
+            app.after_shell(Some(&cwd));
+            redraw = true;
+        }
+        if pumped.exited && self.console_shown {
+            self.console_shown = false;
+            app.after_external();
+            redraw = true;
+        }
+        if redraw {
+            self.redraw();
+        }
+    }
+
+    /// A key while the user screen is shown: Ctrl+O at the prompt goes back
+    /// to the panels, everything else goes to the shell.
+    fn console_key(&mut self, key: Key) {
+        let (Some(console), Some(app)) = (&mut self.console, &mut self.app) else { return };
+        let ctrl_o = key.code == KeyCode::Char('o') && key.mods.ctrl && !key.mods.alt;
+        if ctrl_o && console.at_prompt() {
+            self.console_shown = false;
+            app.after_shell(console.cwd());
+        } else {
+            console.key(key);
+        }
+        self.redraw();
     }
 
     fn redraw(&self) {
@@ -154,7 +218,10 @@ impl Desktop {
         } else {
             self.buffer = Buffer::empty(area);
         }
-        let cursor = app.render(area, &mut self.buffer);
+        let cursor = match &self.console {
+            Some(console) if self.console_shown => console.render(&mut self.buffer),
+            _ => app.render(area, &mut self.buffer),
+        };
         let texture = match s.target.get_current_texture() {
             Ok(texture) => texture,
             Err(wgpu::SurfaceError::Outdated | wgpu::SurfaceError::Lost) => {
@@ -193,26 +260,52 @@ impl Desktop {
 
     /// Does what the app asked for; `false` means quit.
     fn fulfil(&mut self, request: Request) -> bool {
-        let Some(app) = &mut self.app else { return true };
         match request {
             Request::Quit => return false,
             Request::Open(path) => open(&path),
-            Request::Shell { .. } | Request::UserScreen { .. } | Request::View(_) | Request::Edit(_) => {
-                app.notify(
-                    t!("V okně zatím ne", "Not in the window yet"),
-                    vec![
-                        t!(
-                            "Příkazy, shell a externí editor potřebují terminál.",
-                            "Commands, the shell and an external editor need a terminal."
-                        )
-                        .to_string(),
-                        t!("Zatím je spusťte z nearmc v terminálu.", "For now run them from nearmc in a terminal.")
-                            .to_string(),
-                    ],
-                );
-            }
+            Request::Shell { command, cwd } => self.in_console(&cwd, |c| c.run(&command, &cwd)),
+            Request::UserScreen { cwd } => self.in_console(&cwd, |c| c.show(&cwd)),
+            Request::Edit(path) => match external("VISUAL", "EDITOR") {
+                Some(editor) => self.program_in_console(&editor, &path),
+                None if cfg!(windows) => {
+                    spawn_detached(Command::new("notepad.exe").arg(&path));
+                }
+                None => {
+                    let editor = if which("mcedit") { "mcedit" } else { "nano" };
+                    self.program_in_console(editor, &path);
+                }
+            },
+            Request::View(path) => match external("PAGER", "PAGER") {
+                Some(pager) => self.program_in_console(&pager, &path),
+                None if cfg!(windows) => open(&path),
+                None => self.program_in_console("less", &path),
+            },
         }
         true
+    }
+
+    /// Shows the user screen after `act` has queued what the shell should
+    /// do; a shell that cannot run says why instead.
+    fn in_console(&mut self, cwd: &Path, act: impl FnOnce(&mut Console)) {
+        let (Some(console), Some(app)) = (&mut self.console, &mut self.app) else { return };
+        console.start(cwd);
+        if let Some(why) = console.broken() {
+            app.notify(t!("Shell", "Shell"), why.lines().map(String::from).collect());
+            return;
+        }
+        act(console);
+        self.console_shown = true;
+    }
+
+    /// Runs an editor or a pager on `path` on the user screen.
+    fn program_in_console(&mut self, program: &str, path: &Path) {
+        let Some(console) = &self.console else { return };
+        let quoted = console.kind().map_or_else(|| path.display().to_string(), |k| k.quote(&path.to_string_lossy()));
+        // PowerShell runs a program given by name with `&`.
+        let call = if console.kind() == Some(nearmc_shell::ShellKind::PowerShell) { "& " } else { "" };
+        let command = format!("{call}{program} {quoted}");
+        let cwd = path.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+        self.in_console(&cwd, |c| c.run(&command, &cwd));
     }
 
     fn pointer_cell(&self, position: PhysicalPosition<f64>) -> (u16, u16) {
@@ -242,10 +335,12 @@ impl ApplicationHandler for Desktop {
         if let Some(app) = &mut self.app {
             app.poll();
         }
+        self.pump_console();
         self.redraw();
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.pump_console();
         let Some(app) = &mut self.app else { return };
         let changed = app.poll();
         let next = app.next_refresh().map_or(Instant::now() + POLL, |at| at.min(Instant::now() + POLL));
@@ -264,6 +359,7 @@ impl ApplicationHandler for Desktop {
                     s.config.height = size.height.max(1);
                     s.target.configure(&s.gpu.device, &s.config);
                 }
+                self.resize_console();
                 self.redraw();
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
@@ -271,11 +367,16 @@ impl ApplicationHandler for Desktop {
                     #[allow(clippy::cast_possible_truncation, reason = "display scales are small")]
                     s.renderer.set_font(FontConfig::default(), scale_factor as f32);
                 }
+                self.resize_console();
                 self.redraw();
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let Some(key) = input::translate(&event, self.modifiers) else { return };
+                if self.console_shown {
+                    self.console_key(key);
+                    return;
+                }
                 let Some(app) = &mut self.app else { return };
                 let outcome = app.handle_key(key);
                 if let Some(request) = outcome.request
@@ -301,6 +402,14 @@ impl ApplicationHandler for Desktop {
                     #[allow(clippy::cast_possible_truncation, reason = "a scroll step")]
                     MouseScrollDelta::PixelDelta(p) => (p.y / 20.0) as f32,
                 };
+                if self.console_shown {
+                    if let Some(console) = &mut self.console {
+                        #[allow(clippy::cast_possible_truncation, reason = "a few lines")]
+                        console.scroll((lines * 3.0).round() as i32);
+                    }
+                    self.redraw();
+                    return;
+                }
                 let kind = if lines > 0.0 { MouseKind::ScrollUp } else { MouseKind::ScrollDown };
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a few steps")]
                 for _ in 0..(lines.abs().round() as u32).clamp(1, 10) {
@@ -315,6 +424,9 @@ impl ApplicationHandler for Desktop {
 
 impl Desktop {
     fn mouse(&mut self, kind: MouseKind, event_loop: &ActiveEventLoop) {
+        if self.console_shown {
+            return;
+        }
         let Some(app) = &mut self.app else { return };
         let (x, y) = self.pointer;
         let outcome = app.handle_mouse(Mouse { kind, x, y });
@@ -334,6 +446,30 @@ fn home_dir() -> Option<PathBuf> {
     std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_dir())
 }
 
+/// The program an environment variable names (`VISUAL`, then `EDITOR`).
+fn external(first: &str, second: &str) -> Option<String> {
+    [first, second].into_iter().find_map(|var| std::env::var(var).ok().filter(|v| !v.trim().is_empty()))
+}
+
+/// Whether `program` is on `PATH`.
+fn which(program: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
+}
+
+/// Starts a program that lives on its own (a window of its own), without
+/// a console window flashing up on Windows.
+fn spawn_detached(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    if let Err(err) = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+        eprintln!("nearmc: {err}");
+    }
+}
+
 /// Opens a file with the system's default application.
 fn open(path: &Path) {
     let mut command = if cfg!(windows) {
@@ -345,8 +481,5 @@ fn open(path: &Path) {
     } else {
         Command::new("xdg-open")
     };
-    let spawned = command.arg(path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
-    if let Err(err) = spawned {
-        eprintln!("{}", tf!("nearmc: nelze otevřít {}: {}", "nearmc: cannot open {}: {}", path.display(), err));
-    }
+    spawn_detached(command.arg(path));
 }
