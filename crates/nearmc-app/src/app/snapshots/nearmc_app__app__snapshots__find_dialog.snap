@@ -1,0 +1,34 @@
+---
+source: crates/nearmc-app/src/app/snapshots.rs
+expression: s.screen()
+---
+╭n────────────── /tmp/sandbox___ ────────────────╮╭n──────────── /tmp/sandbox___/src ──────────────╮
+│         Název           Velikost  Datum    Čas ││         Název           Velikost  Datum    Čas │
+│ ..                      <NAHORU>               ││ ..                      <NAHORU>               │
+│ assets                     <DIR> 14.03.26 hh:mm││ widgets                    <DIR> 14.03.26 hh:mm│
+│ docs                       <DIR> 14.03.26 hh:mm││ main.rs                       37 14.03.26 hh:mm│
+│ src                        <DIR> 14.03.26 hh:mm││                                                │
+│ archive.                                                                                         │
+│ build.sh  ╭───────────────────────────── Hledat soubory ─────────────────────────────╮           │
+│ Cargo.to  │ Maska souborů:      *                                                    │           │
+│ notes.tx  │ Obsahující text:                                                         │           │
+│ photo-01  │ [ ] Rozlišovat velikost  [ ] Celá slova  [ ] Regulární výraz  [ ] Hex    │           │
+│ photo-02  │ Kódování textu:                                                          │           │
+│ README.m  │ (•) Automaticky  ( ) Všechna  ( ) UTF-8  ( ) Windows-1250  ( ) UTF-16 LE │           │
+│           ├──────────────────────────────────────────────────────────────────────────┤           │
+│           │ Kde hledat:         /tmp/sandbox___                                      │           │
+│           │ [x] Včetně podadresářů  [x] Podle .gitignore  [x] Skryté soubory         │           │
+│           │ [ ] Následovat odkazy  [ ] Hledat i adresáře                             │           │
+│           ├──────────────────────────────────────────────────────────────────────────┤           │
+│           │ Velikost od                  do                (10K, 5M, 1G)             │           │
+│           │ Změněno od                   do                (1.12.2026, 7d)           │           │
+│           ├──────────────────────────────────────────────────────────────────────────┤           │
+│           │                          { Hledat } [ Zrušit ]                           │           │
+│           ╰──────────────────────────────────────────────────────────────────────────╯           │
+│                                                                                                  │
+│                                                ││                                                │
+├────────────────────────────────────────────────┤├────────────────────────────────────────────────┤
+│..                                   <NAHORU>   ││..                                   <NAHORU>   │
+╰─────────────── 7 souborů, 6.2K ────────────────╯╰───────────────── 1 soubor, 37 ─────────────────╯
+user@host:/tmp/sandbox___$                                                                          
+1Pomoc    2Menu     3Zobraz   4Uprav    5Kopír.   6Přesun   7NovSl    8Smazat   9Nastav   10Konec

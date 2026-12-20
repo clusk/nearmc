@@ -2,7 +2,7 @@
 
 A two-panel file manager in the style of **FAR Manager 3** (with elements of Midnight Commander), written in **Rust**. It will run on **Linux, Windows and macOS** as a native application and render through the **GPU** (wgpu). The renderer is inspired by the uwterm project.
 
-> Status: phases 1–11 done (v0.12.0) for both the terminal version and the GPU window: the built-in editor and plugins in Rust (step 1); syntax highlighting and WASM plugins remain optional. Phase 11 (packages) done in v0.12.0: unsigned, from GitHub Releases only. Details in the “Status” sections below.
+> Status: phases 1–11 done (v0.12.0) for both the terminal version and the GPU window: the built-in editor and plugins in Rust (step 1); syntax highlighting and WASM plugins remain optional. Phase 11 (packages) done in v0.12.0: unsigned, from GitHub Releases only. Now: stabilization towards v1.0 (the tests of section 9, speed). Details in the “Status” sections below.
 
 ---
 
@@ -618,6 +618,8 @@ Phase 8 is done.
 - **SFTP:** integration tests against a loopback SFTP server (inspired by the tests in uwterm-net).
 - **Performance:** `criterion` benchmarks (loading and sorting 100,000+ entries, rendering a frame).
 - **Manually before a release:** a test matrix (Linux X11/Wayland, Windows 11, macOS, terminals for the TUI).
+
+**Status (towards v1.0):** lints, property tests of the core, snapshot tests of the main screens and dialogs (`nearmc-app`, as text, Linux only because of paths), headless renderer tests, key mapping tests, file operation tests on all three OSes (including non-UTF-8 names, symlink loops, permissions, cancelling), SFTP against a loopback server, and `criterion` benchmarks (`nearmc-core`, `nearmc-vfs`, `nearmc-app`) are in place. The first benchmarks made sorting about 40 % faster. Left: the manual test matrix before 1.0.
 
 ---
 

@@ -11,5 +11,13 @@ authors.workspace = true
 chrono.workspace = true
 serde.workspace = true
 
+[dev-dependencies]
+criterion.workspace = true
+proptest.workspace = true
+
+[[bench]]
+name = "panel"
+harness = false
+
 [lints]
 workspace = true

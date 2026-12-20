@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 8dc399616c15b16156e3a7d239f8739cff771a52a9981ccc5aaf51903588c617 # shrinks to mut entries = [Entry { name: "a", display: "a", kind: File, size: 0, modified: None, created: None, accessed: None, mode: 0, uid: 0, gid: 0, owner: None, group: None, nlink: 1, link_target: None, dir_size: None }, Entry { name: "ž", display: "ž", kind: File, size: 0, modified: None, created: None, accessed: None, mode: 0, uid: 0, gid: 0, owner: None, group: None, nlink: 1, link_target: None, dir_size: None }], mode = SortMode { key: Unsorted, reverse: true }

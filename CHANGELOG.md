@@ -5,6 +5,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Towards 1.0: tests and speed.
+
+### Changed
+- Sorting by name and extension is about 40 % faster (natural order
+  without allocations); selecting by a mask and quick search compile the
+  pattern once instead of for every entry. A directory of 100,000 entries
+  is listed about 40 % faster, and so is a change of the panel filter.
+
+### Added
+- Property tests (`proptest`) of sorting, masks, quick search and
+  selection, snapshot tests (`insta`) of the main screens and dialogs, and
+  benchmarks (`criterion`) of a directory of 100,000 entries and of drawing
+  a frame.
+- More file operation tests: names that are not UTF-8, symlink loops,
+  moves across file systems cancelled in the middle or with an unreadable
+  file, read-only targets and folders that cannot be emptied.
+
 ## [0.12.0] – 2026-12-20
 
 Phase 11: packages and installation.

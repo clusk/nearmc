@@ -673,3 +673,191 @@ fn remote_round_trip() {
     assert!(!server.data.join("src").exists());
     nearmc_net::remote::disconnect(&name);
 }
+
+// ---- harder cases: odd names, loops, failures in the middle -----------------
+
+#[cfg(unix)]
+/// Runs `work` on a thread and fails the test instead of hanging when it
+/// does not end in time (a loop that is not noticed).
+fn within<T: Send + 'static>(seconds: u64, work: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(work());
+    });
+    rx.recv_timeout(Duration::from_secs(seconds)).expect("the operation did not end")
+}
+
+/// A second file system for cross-device moves, when there is one.
+#[cfg(unix)]
+fn other_file_system(dir: &Path) -> Option<tempfile::TempDir> {
+    use std::os::unix::fs::MetadataExt;
+    let other = tempfile::tempdir_in("/dev/shm").ok()?;
+    (fs::metadata(dir).ok()?.dev() != fs::metadata(other.path()).ok()?.dev()).then_some(other)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn names_that_are_not_utf8_survive() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let dir = tempfile::tempdir().unwrap();
+    let bad = OsStr::from_bytes(b"bad\xff\xfe name.txt");
+    let bad_dir = OsStr::from_bytes(b"dir\xc3(");
+    let src = dir.path().join("src");
+    fs::create_dir_all(src.join(bad_dir)).unwrap();
+    fs::write(src.join(bad), b"x").unwrap();
+    fs::write(src.join(bad_dir).join(bad), b"y").unwrap();
+
+    let mut ui = Script::default();
+    let report = run(std::slice::from_ref(&src), &dir.path().join("copy"), copy_options(), &mut ui);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(fs::read(dir.path().join("copy").join(bad_dir).join(bad)).unwrap(), b"y");
+
+    let report = run(&[dir.path().join("copy")], &dir.path().join("moved"), move_options(), &mut ui);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(fs::read(dir.path().join("moved").join(bad)).unwrap(), b"x");
+
+    let control = Control::default();
+    let report = delete(&[dir.path().join("moved")], DeleteMode::Permanent, &control, &mut ui);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert!(!dir.path().join("moved").exists());
+    assert!(src.join(bad).exists(), "the source of the copy stays");
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_loops_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    fs::create_dir_all(src.join("sub")).unwrap();
+    fs::write(src.join("sub/file"), b"f").unwrap();
+    std::os::unix::fs::symlink("..", src.join("sub/up")).unwrap();
+    std::os::unix::fs::symlink(".", src.join("self")).unwrap();
+
+    // Following links: the loops are reported (without asking), everything
+    // else is copied.
+    let (target, sources) = (dir.path().join("followed"), vec![src.clone()]);
+    let report = within(30, move || {
+        let options = TransferOptions { follow_links: true, ..copy_options() };
+        run(&sources, &target, options, &mut Script::default())
+    });
+    assert_ne!(report.errors.len(), 0, "the loop is noticed");
+    let loops = |m: &str| m.contains("smyčka") || m.contains("loop");
+    assert!(report.errors.iter().all(|(_, m)| loops(m)), "{:?}", report.errors);
+    assert!(!report.cancelled);
+    assert_eq!(read(dir.path().join("followed/sub/file")), "f");
+
+    // Not following: the links are copied as links.
+    let mut ui = Script::default();
+    let report = run(&[src], &dir.path().join("links"), copy_options(), &mut ui);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(fs::read_link(dir.path().join("links/sub/up")).unwrap(), Path::new(".."));
+
+    // Deleting a tree with loops removes the links, not what they point to.
+    let control = Control::default();
+    let report = within(30, {
+        let path = dir.path().join("links");
+        move || delete(&[path], DeleteMode::Permanent, &control, &mut Script::default())
+    });
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert!(dir.path().join("src/sub/file").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_cancelled_move_across_file_systems_keeps_the_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(other) = other_file_system(dir.path()) else { return };
+    let src = dir.path().join("src");
+    fs::create_dir(&src).unwrap();
+    let data = vec![3u8; 8 << 20];
+    fs::write(src.join("small"), b"s").unwrap();
+    fs::write(src.join("big"), &data).unwrap();
+    let control = Control::default();
+    let mut ui = Script { cancel_after: Some((1 << 20, &control)), ..Script::default() };
+    let report = transfer(std::slice::from_ref(&src), other.path(), false, move_options(), &control, &mut ui);
+    assert!(report.cancelled);
+    // Whatever was not moved whole is still at its place.
+    let moved_big = other.path().join("src/big");
+    if fs::metadata(&moved_big).is_ok_and(|m| m.len() == data.len() as u64) {
+        assert!(!src.join("big").exists() || fs::read(src.join("big")).unwrap() == data);
+    } else {
+        assert_eq!(fs::read(src.join("big")).unwrap(), data, "the source was lost");
+        assert!(!moved_big.exists(), "a partial file was left");
+    }
+    assert!(src.join("small").exists() || read(other.path().join("src/small")) == "s");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_move_with_an_unreadable_file_keeps_it() {
+    use std::os::unix::fs::PermissionsExt;
+    if is_root() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let Some(other) = other_file_system(dir.path()) else { return };
+    let src = dir.path().join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("ok"), b"ok").unwrap();
+    fs::write(src.join("secret"), b"s").unwrap();
+    fs::set_permissions(src.join("secret"), fs::Permissions::from_mode(0o000)).unwrap();
+    let mut ui = Script::default();
+    ui.choices.extend([ErrorChoice::Skip]);
+    let report = run(std::slice::from_ref(&src), other.path(), move_options(), &mut ui);
+    fs::set_permissions(src.join("secret"), fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+    assert_eq!(read(other.path().join("src/ok")), "ok");
+    assert!(!src.join("ok").exists(), "what was moved is gone from the source");
+    assert_eq!(read(src.join("secret")), "s", "what could not be moved stays");
+}
+
+#[cfg(unix)]
+#[test]
+fn deleting_around_a_locked_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    if is_root() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let locked = dir.path().join("locked");
+    fs::create_dir_all(locked.join("inner")).unwrap();
+    fs::write(locked.join("inner/file"), b"x").unwrap();
+    fs::write(dir.path().join("free"), b"y").unwrap();
+    // No write permission: its contents cannot be removed.
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+    let control = Control::default();
+    let mut ui = Script::default();
+    ui.choices.extend([ErrorChoice::SkipAll]);
+    let report = delete(&[locked.clone(), dir.path().join("free")], DeleteMode::Permanent, &control, &mut ui);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_ne!(report.errors.len(), 0);
+    assert!(!report.cancelled, "skipping goes on with the rest");
+    assert!(!dir.path().join("free").exists());
+    // Its writable subfolder is emptied, but stays where it is.
+    assert!(locked.join("inner").exists());
+    assert!(!locked.join("inner/file").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn copying_into_a_read_only_folder_fails_cleanly() {
+    use std::os::unix::fs::PermissionsExt;
+    if is_root() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    tree(dir.path());
+    let out = dir.path().join("out");
+    fs::create_dir(&out).unwrap();
+    fs::set_permissions(&out, fs::Permissions::from_mode(0o555)).unwrap();
+    for options in [copy_options(), move_options()] {
+        let mut ui = Script::default();
+        ui.choices.extend([ErrorChoice::SkipAll]);
+        let report = run(&[dir.path().join("src")], &out, options, &mut ui);
+        assert_ne!(report.errors.len(), 0);
+        assert_eq!(read(dir.path().join("src/deep/b.txt")), "bbbb", "the source stays");
+    }
+    fs::set_permissions(&out, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 0);
+}

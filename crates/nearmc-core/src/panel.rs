@@ -347,9 +347,10 @@ impl Panel {
     /// Gray +/-: (de)selects entries matching `masks`. Directories are
     /// included only when `with_dirs` is set (FAR's default leaves them out).
     pub fn select_mask(&mut self, masks: &str, select: bool, with_dirs: bool) -> usize {
+        let masks = glob::MaskSet::new(masks);
         let mut count = 0;
         for entry in &self.entries {
-            if entry.is_parent() || (!with_dirs && entry.is_dir_like()) || !glob::mask_match(masks, &entry.display) {
+            if entry.is_parent() || (!with_dirs && entry.is_dir_like()) || !masks.matches(&entry.display) {
                 continue;
             }
             let changed =
@@ -420,9 +421,10 @@ impl Panel {
         if len == 0 || pattern.is_empty() {
             return None;
         }
+        let pattern = glob::Prefix::new(pattern);
         (0..len)
             .map(|i| if forward { (start + i) % len } else { (start + len - i % len) % len })
-            .find(|&i| !self.entries[i].is_parent() && glob::prefix_match(pattern, &self.entries[i].display))
+            .find(|&i| !self.entries[i].is_parent() && pattern.matches(&self.entries[i].display))
     }
 
     /// Remembers a visited directory (most recent last, no duplicates).

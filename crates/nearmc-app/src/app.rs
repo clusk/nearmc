@@ -38,6 +38,9 @@ mod plugins;
 mod remote;
 mod shell;
 mod sides;
+#[cfg(test)]
+#[cfg(target_os = "linux")]
+mod snapshots;
 mod usermenu;
 mod viewer;
 
@@ -4457,56 +4460,5 @@ edit = "vim %s -- %d"
         press(&mut app, KeyCode::Char('0'), Mods::CTRL);
         assert_eq!(app.panel(0).view, 9);
         assert!(screen(&mut app).contains("Změněno"));
-    }
-}
-
-#[cfg(test)]
-mod perf {
-    use super::*;
-
-    /// `NEARMC_BIG=/path cargo test --release -p nearmc-app perf -- --ignored --nocapture`
-    #[test]
-    #[ignore = "needs a big directory"]
-    fn big_directory() {
-        let Some(dir) = std::env::var_os("NEARMC_BIG") else { return };
-        let dir = PathBuf::from(dir);
-        let t = Instant::now();
-        let entries = LocalFs.read_dir(&dir).unwrap();
-        let read = t.elapsed();
-        let mut panel = Panel::new(dir.clone());
-        let t = Instant::now();
-        panel.set_listing(dir.clone(), entries.clone(), None);
-        let listing = t.elapsed();
-        let t = Instant::now();
-        panel.set_sort(SortKey::Extension);
-        let by_ext = t.elapsed();
-        let t = Instant::now();
-        panel.set_sort(SortKey::Size);
-        let by_size = t.elapsed();
-        let t = Instant::now();
-        panel.set_filter("*.rs");
-        let filter = t.elapsed();
-        panel.set_filter("");
-        let t = Instant::now();
-        panel.set_listing(dir.clone(), entries, None);
-        let refresh = t.elapsed();
-        let mut app = App::new(Options { left: dir.clone(), right: dir, config_path: None, waker: None });
-        while app.busy() {
-            app.poll();
-            thread::sleep(Duration::from_millis(5));
-        }
-        let area = Rect::new(0, 0, 200, 60);
-        let mut buf = Buffer::empty(area);
-        app.render(area, &mut buf);
-        let t = Instant::now();
-        for _ in 0..20 {
-            app.render(area, &mut buf);
-        }
-        let frame = t.elapsed() / 20;
-        println!(
-            "{} entries: read {read:?}, listing {listing:?}, sort by ext {by_ext:?}, by size {by_size:?}, \
-             filter {filter:?}, refresh {refresh:?}, frame {frame:?}",
-            app.panel(0).entries().len()
-        );
     }
 }

@@ -41,6 +41,9 @@ memchr = "2"
 ignore = "0.4"
 regex = "1"
 sha2 = "0.11"
+criterion = { version = "0.8", default-features = false }
+insta = { version = "1", default-features = false }
+proptest = { version = "1", default-features = false, features = ["std"] }
 # Editor text: only LF breaks lines, other line endings are converted on load.
 ropey = { version = "1.6", default-features = false, features = ["simd"] }
 # Archives: pure Rust only, so every target builds without C compilers.

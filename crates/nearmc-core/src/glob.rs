@@ -94,10 +94,25 @@ pub fn mask_match(masks: &str, name: &str) -> bool {
 /// Quick-search test: does `name` start with `pattern` (wildcards allowed)?
 #[must_use]
 pub fn prefix_match(pattern: &str, name: &str) -> bool {
-    let mut full = String::with_capacity(pattern.len() + 1);
-    full.push_str(pattern);
-    full.push('*');
-    wildcard_match(&full, name)
+    Prefix::new(pattern).matches(name)
+}
+
+/// A compiled quick-search pattern, for testing many names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Prefix(Vec<char>);
+
+impl Prefix {
+    #[must_use]
+    pub fn new(pattern: &str) -> Self {
+        let mut chars = lower_chars(pattern);
+        chars.push('*');
+        Self(chars)
+    }
+
+    #[must_use]
+    pub fn matches(&self, name: &str) -> bool {
+        match_chars(&self.0, &lower_chars(name))
+    }
 }
 
 #[cfg(test)]

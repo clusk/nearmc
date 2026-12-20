@@ -115,42 +115,55 @@ fn compare(a: &Entry, b: &Entry, key: SortKey) -> Ordering {
 
 /// Case-insensitive natural order: digit runs compare by value, so
 /// `file2` sorts before `file10`.
+///
+/// Runs on every comparison of every sort, so it works on bytes and does
+/// not allocate; non-ASCII characters are decoded only where they occur.
 #[must_use]
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let mut ai = a.chars().peekable();
-    let mut bi = b.chars().peekable();
+    let (ab, bb) = (a.as_bytes(), b.as_bytes());
+    // Byte positions, always at character boundaries.
+    let (mut ia, mut ib) = (0, 0);
     loop {
-        match (ai.peek().copied(), bi.peek().copied()) {
-            (None, None) => return a.cmp(b),
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
-                let na = take_digits(&mut ai);
-                let nb = take_digits(&mut bi);
-                let (ta, tb) = (na.trim_start_matches('0'), nb.trim_start_matches('0'));
-                let ord = ta.len().cmp(&tb.len()).then_with(|| ta.cmp(tb)).then_with(|| na.len().cmp(&nb.len()));
-                if ord != Ordering::Equal {
-                    return ord;
-                }
-            }
-            (Some(x), Some(y)) => {
-                let ord = fold(x).cmp(&fold(y));
-                if ord != Ordering::Equal {
-                    return ord;
-                }
-                ai.next();
-                bi.next();
-            }
+        let (Some(&ca), Some(&cb)) = (ab.get(ia), bb.get(ib)) else {
+            return match (ia < ab.len(), ib < bb.len()) {
+                (false, false) => a.cmp(b),
+                (false, true) => Ordering::Less,
+                _ => Ordering::Greater,
+            };
+        };
+        let ord = if ca.is_ascii_digit() && cb.is_ascii_digit() {
+            let na = digits(&ab[ia..]);
+            let nb = digits(&bb[ib..]);
+            ia += na.len();
+            ib += nb.len();
+            let (ta, tb) = (trim_zeros(na), trim_zeros(nb));
+            ta.len().cmp(&tb.len()).then_with(|| ta.cmp(tb)).then_with(|| na.len().cmp(&nb.len()))
+        } else if ca.is_ascii() && cb.is_ascii() {
+            ia += 1;
+            ib += 1;
+            ca.to_ascii_lowercase().cmp(&cb.to_ascii_lowercase())
+        } else {
+            let cx = a[ia..].chars().next().unwrap_or('\0');
+            let cy = b[ib..].chars().next().unwrap_or('\0');
+            ia += cx.len_utf8();
+            ib += cy.len_utf8();
+            fold(cx).cmp(&fold(cy))
+        };
+        if ord != Ordering::Equal {
+            return ord;
         }
     }
 }
 
-fn take_digits(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
-    let mut digits = String::new();
-    while let Some(c) = chars.next_if(char::is_ascii_digit) {
-        digits.push(c);
-    }
-    digits
+/// The run of ASCII digits at the start of `bytes`.
+fn digits(bytes: &[u8]) -> &[u8] {
+    let len = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+    &bytes[..len]
+}
+
+fn trim_zeros(digits: &[u8]) -> &[u8] {
+    let zeros = digits.iter().take_while(|&&b| b == b'0').count();
+    &digits[zeros..]
 }
 
 fn fold(c: char) -> char {

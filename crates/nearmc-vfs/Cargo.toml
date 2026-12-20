@@ -27,8 +27,13 @@ uzers.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
 
 [dev-dependencies]
+criterion.workspace = true
 tempfile.workspace = true
 nearmc-net = { workspace = true, features = ["test-server"] }
+
+[[bench]]
+name = "listing"
+harness = false
 
 [lints]
 workspace = true

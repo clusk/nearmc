@@ -462,7 +462,15 @@ Releasing a new version:
 cargo test --workspace
 cargo clippy --workspace --all-targets
 cargo fmt --all
+cargo bench -p nearmc-core -p nearmc-vfs -p nearmc-app   # 100,000 entries, one frame
 ```
+
+Beside the unit tests there are property tests of sorting, masks, quick
+search and selection (`proptest`), snapshot tests of the main screens and
+dialogs (`insta`, Linux; after an intended change of the drawing:
+`INSTA_UPDATE=always cargo test -p nearmc-app snapshots` and check the diff)
+and file operations tested on a real file system: names that are not
+UTF-8, symlink loops, missing permissions, cancelling in the middle.
 
 | Crate | Contents |
 |---|---|
