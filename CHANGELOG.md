@@ -5,6 +5,8 @@ verze se řídí [sémantickým verzováním](https://semver.org/lang/cs/).
 
 ## [Nevydáno]
 
+## [0.10.0] – 2026-12-20
+
 Fáze 9: okno `nearmc-desktop` kreslené přes GPU.
 
 ### Přidáno
@@ -338,7 +340,8 @@ První funkční prototyp v terminálu.
 - Menu umístění s disky (ve WSL `C:`, `D:`…), historie adresářů, myš.
 - Pět stylů čar a tři palety, nápověda `F1`, uložení nastavení.
 
-[Nevydáno]: https://github.com/clusk/nearmc/compare/v0.9.0...HEAD
+[Nevydáno]: https://github.com/clusk/nearmc/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/clusk/nearmc/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/clusk/nearmc/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/clusk/nearmc/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/clusk/nearmc/compare/v0.6.0...v0.7.0
