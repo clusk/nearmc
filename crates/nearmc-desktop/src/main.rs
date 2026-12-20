@@ -492,7 +492,15 @@ impl ApplicationHandler for Desktop {
                 self.resize_console();
                 self.redraw();
             }
-            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.modifiers = modifiers.state();
+                self.show_held();
+            }
+            WindowEvent::Focused(false) => {
+                // Keys let go elsewhere never come back as released.
+                self.modifiers = ModifiersState::empty();
+                self.show_held();
+            }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let Some(key) = input::translate(&event, self.modifiers) else { return };
                 if self.console_shown {
@@ -569,6 +577,17 @@ impl ApplicationHandler for Desktop {
 }
 
 impl Desktop {
+    /// The key bar shows the keys of the held modifiers (FAR).
+    fn show_held(&mut self) {
+        let mods = self.mods();
+        if let Some(app) = &mut self.app
+            && app.set_held(mods)
+            && !self.console_shown
+        {
+            self.redraw();
+        }
+    }
+
     /// The held modifiers, as the app's keys have them.
     fn mods(&self) -> Mods {
         let m = self.modifiers;

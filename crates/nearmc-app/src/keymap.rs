@@ -32,6 +32,63 @@ pub enum Profile {
     Mc,
 }
 
+impl Action {
+    /// A few letters for the key bar.
+    #[must_use]
+    pub fn short(self) -> String {
+        let (cs, en) = match self {
+            Self::Help => ("Pomoc", "Help"),
+            Self::UserMenu => ("Menu", "Menu"),
+            Self::View => ("Zobraz", "View"),
+            Self::ViewExternal => ("ExtZob", "ExtVw"),
+            Self::Edit => ("Uprav", "Edit"),
+            Self::NewFile => ("NovSb", "NewFil"),
+            Self::Copy => ("Kopír.", "Copy"),
+            Self::CopyAs => ("Kopie", "CopyAs"),
+            Self::Move => ("Přesun", "RenMov"),
+            Self::Rename => ("Přejm.", "Rename"),
+            Self::Link => ("Odkaz", "Link"),
+            Self::Mkdir => ("NovSl", "MkFold"),
+            Self::Trash | Self::Delete => ("Smazat", "Delete"),
+            Self::Wipe => ("Přepis", "Wipe"),
+            Self::Options => ("Nastav", "Option"),
+            Self::Quit => ("Konec", "Quit"),
+            Self::Pack => ("Zabal", "Pack"),
+            Self::Find => ("Hledat", "Find"),
+            Self::CommandHistory => ("HistPř", "CmdHst"),
+            Self::DirHistory => ("HistAd", "FldHst"),
+            Self::LocationLeft => ("Levý", "Left"),
+            Self::LocationRight => ("Pravý", "Right"),
+            Self::Hotlist => ("Místa", "Places"),
+            Self::SortName => ("Název", "Name"),
+            Self::SortExtension => ("Přípon", "Extens"),
+            Self::SortTime => ("Čas", "Time"),
+            Self::SortSize => ("Velik.", "Size"),
+            Self::Unsorted => ("Neřad.", "Unsort"),
+            Self::Jobs => ("Úlohy", "Jobs"),
+            Self::Attributes => ("Atrib.", "Attrs"),
+            Self::Compare => ("Porov.", "Compar"),
+            Self::QuickView => ("Náhled", "QView"),
+            Self::Info => ("Info", "Info"),
+            Self::Tree => ("Strom", "Tree"),
+            Self::UserScreen => ("Shell", "Shell"),
+            Self::Filter => ("Filtr", "Filter"),
+            Self::Reload => ("Obnov", "Reread"),
+            Self::ToggleHidden => ("Skryté", "Hidden"),
+            Self::SwapPanels => ("Prohoď", "Swap"),
+            Self::Mode(n) => return tf!("Režim{}", "Mode{}", n),
+            other => {
+                let mut text = other.describe();
+                if let Some(first) = text.get(..1) {
+                    text.replace_range(..1, &first.to_uppercase());
+                }
+                return text;
+            }
+        };
+        t!(cs, en).to_string()
+    }
+}
+
 impl Profile {
     pub const ALL: [Self; 2] = [Self::Far, Self::Mc];
 
@@ -361,6 +418,17 @@ impl Keymap {
         self.profile == Profile::Far
     }
 
+    /// The labels of F1…F10 with `mods` held, for the key bar: what each
+    /// does in this map, empty where nothing.
+    #[must_use]
+    pub fn bar_labels(&self, mods: crate::keys::Mods) -> [String; 10] {
+        std::array::from_fn(|i| {
+            let n = u8::try_from(i + 1).unwrap_or(1);
+            let key = Key::new(KeyCode::F(n), mods);
+            self.get(Stroke::of(key)).map_or_default(Action::short)
+        })
+    }
+
     #[must_use]
     pub fn get(&self, stroke: Stroke) -> Option<Action> {
         self.map.get(&Binding(stroke, None)).copied()
@@ -590,6 +658,28 @@ mod tests {
         }
         assert_eq!(Binding::parse("Ctrl+X d").unwrap().to_string(), "Ctrl+X d");
         assert_eq!(Binding::parse("Ctrl+X d e"), None);
+    }
+
+    #[test]
+    fn key_bar_labels_follow_the_map() {
+        let (far, _) = Keymap::new(Profile::Far, &BTreeMap::new());
+        let plain = far.bar_labels(Mods::NONE);
+        assert_eq!(plain[4], t!("Kopír.", "Copy"));
+        let alt = far.bar_labels(Mods::ALT);
+        assert_eq!(alt[6], t!("Hledat", "Find"));
+        assert_eq!(alt[3], "", "Alt+F4 does nothing here");
+        let ctrl = far.bar_labels(Mods::CTRL);
+        assert_eq!(ctrl[2], t!("Název", "Name"));
+        // A change of the map shows on the bar.
+        let changes = BTreeMap::from([("Shift+F3".to_string(), "tree".to_string()), ("F8".to_string(), String::new())]);
+        let (remapped, _) = Keymap::new(Profile::Far, &changes);
+        assert_eq!(remapped.bar_labels(Mods::SHIFT)[2], t!("Strom", "Tree"));
+        assert_eq!(remapped.bar_labels(Mods::NONE)[7], "");
+        // Every action has a label.
+        for (action, _) in NAMED {
+            assert!(!action.short().is_empty(), "{action:?}");
+        }
+        assert_eq!(Action::Mode(3).short(), t!("Režim3", "Mode3"));
     }
 
     #[test]

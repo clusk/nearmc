@@ -24,7 +24,7 @@ use nearmc_viewer::Viewer;
 use crate::config::{Association, Config, PanelConfig};
 use crate::help;
 use crate::keymap::{Action as KeyAction, Keymap, Profile, Stroke};
-use crate::keys::{Key, KeyCode, Mouse, MouseKind};
+use crate::keys::{Key, KeyCode, Mods, Mouse, MouseKind};
 use crate::state::State;
 
 mod archive;
@@ -97,11 +97,6 @@ pub struct Options {
 const REFRESH_QUIET: Duration = Duration::from_millis(200);
 /// …but never longer than this (live view during long operations).
 const REFRESH_MAX_DELAY: Duration = Duration::from_millis(1000);
-
-const KEY_LABELS: [&str; 10] =
-    ["Pomoc", "Menu", "Zobraz", "Uprav", "Kopír.", "Přesun", "NovSl", "Smazat", "Nastav", "Konec"];
-const KEY_LABELS_EN: [&str; 10] =
-    ["Help", "Menu", "View", "Edit", "Copy", "RenMov", "MkFold", "Delete", "Option", "Quit"];
 
 /// A progress window appears only for operations that take longer.
 const PROGRESS_DELAY: Duration = Duration::from_millis(300);
@@ -605,6 +600,8 @@ pub struct App {
     geometry: [Geometry; 2],
     key_bar: Vec<(u16, u16)>,
     key_bar_y: u16,
+    /// Modifiers the frontend sees held: the key bar shows their keys.
+    held: Mods,
     last_click: Option<(Instant, usize, usize)>,
     config_path: Option<PathBuf>,
     /// Settings as loaded (views, highlighting, favorites…).
@@ -697,6 +694,7 @@ impl App {
             geometry: [Geometry::default(), Geometry::default()],
             key_bar: Vec::new(),
             key_bar_y: 0,
+            held: Mods::NONE,
             last_click: None,
             config_path: options.config_path,
             config,
@@ -1761,7 +1759,7 @@ impl App {
         }
         let i = self.key_bar.iter().position(|&(x, w)| mouse.x >= x && mouse.x < x + w)?;
         let n = u8::try_from(i + 1).unwrap_or(1);
-        Some(self.handle_key(Key::plain(KeyCode::F(n))))
+        Some(self.handle_key(Key::new(KeyCode::F(n), self.held)))
     }
 
     // ---- navigation ------------------------------------------------------
@@ -3173,17 +3171,22 @@ impl App {
         let cmd_area = Rect::new(area.x, area.y + panels_h, area.width, 1);
         let mut cursor = Some(dialog::command_line(buf, cmd_area, &prompt, &self.cmdline, &theme));
         self.key_bar_y = area.y + area.height - 1;
-        self.key_bar = dialog::key_bar(
-            buf,
-            Rect::new(area.x, self.key_bar_y, area.width, 1),
-            t!(&KEY_LABELS, &KEY_LABELS_EN),
-            &theme,
-        );
+        let labels = self.keymap.bar_labels(self.held);
+        let labels: [&str; 10] = std::array::from_fn(|i| labels[i].as_str());
+        self.key_bar = dialog::key_bar(buf, Rect::new(area.x, self.key_bar_y, area.width, 1), &labels, &theme);
         if let Some(pattern) = &self.quick {
             cursor = Some(panel_ui::quick_search(buf, rects[self.active], pattern, &theme));
         }
         self.background_jobs(buf, cmd_area, &theme);
         self.render_layers(0, area, buf, &theme, cursor)
+    }
+
+    /// The modifiers held now (a frontend that sees them alone, like FAR's
+    /// key bar showing the Alt keys while Alt is down); true if they changed.
+    pub fn set_held(&mut self, mods: Mods) -> bool {
+        let changed = self.held != mods;
+        self.held = mods;
+        changed
     }
 
     /// The file lists drawn by the last [`Self::render`] that scroll as a
@@ -3598,6 +3601,23 @@ edit = "vim %s -- %d"
         app.after_shell(None);
         settle(&mut app);
         assert_eq!(app.panels[app.active].path, dir.path().join("beta"));
+    }
+
+    #[test]
+    fn the_key_bar_shows_the_held_modifiers() {
+        let dir = fixture();
+        let mut app = app_in(dir.path());
+        let last = |app: &mut App| screen(app).lines().last().unwrap_or_default().to_string();
+        assert!(last(&mut app).contains("Kopír."), "{}", last(&mut app));
+        assert!(app.set_held(Mods::ALT) && !app.set_held(Mods::ALT));
+        let bar = last(&mut app);
+        assert!(bar.contains("Hledat") && !bar.contains("Kopír."), "{bar}");
+        // A click on the bar with Alt held is Alt+F7: the find dialog.
+        let x = app.key_bar[6].0;
+        let y = app.key_bar_y;
+        app.handle_mouse(Mouse { kind: MouseKind::Left, x, y });
+        assert!(screen(&mut app).contains("Hledat soubory"));
+        app.set_held(Mods::NONE);
     }
 
     #[test]
